@@ -106,6 +106,7 @@ export async function addItem(item: NewItem, replaceId?: number): Promise<number
 	const insertChunk = db.prepare(
 		`INSERT INTO chunks (item_id, ord, text, start, end) VALUES (?, ?, ?, ?, ?)`
 	);
+	const insertKeywords = db.prepare(`INSERT INTO chunks_fts (rowid, text) VALUES (?, ?)`);
 	const insertVec = db.prepare(`INSERT INTO vec_chunks (chunk_id, embedding) VALUES (?, ?)`);
 
 	const tx = db.transaction(() => {
@@ -132,6 +133,7 @@ export async function addItem(item: NewItem, replaceId?: number): Promise<number
 			const { lastInsertRowid: chunkId } = item.fromFile
 				? insertChunk.run(itemId, i, '', r.start, r.end)
 				: insertChunk.run(itemId, i, texts[i], null, null);
+			insertKeywords.run(chunkId, texts[i]);
 			// vec0 requires an integer key; better-sqlite3 sends plain numbers as REAL, so use BigInt.
 			insertVec.run(BigInt(chunkId), Buffer.from(new Float32Array(vectors[i]).buffer));
 		});

@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { db } from './db';
+import { db, getMeta, setMeta } from './db';
 import { decodeText, PREVIEW_CHARS, sha256, type Range } from './ingest';
 import { locateFileSync } from './paths';
 
@@ -70,4 +70,47 @@ function findChunks(text: string, chunks: string[]): Range[] | null {
 		out.push({ start, end: pos });
 	}
 	return out;
+}
+
+/**
+ * Fill the keyword index (chunks_fts) for chunks indexed before it existed. Text comes from the
+ * files (or the stored text for images and links). Runs once; new chunks are added on ingest.
+ */
+export function buildKeywordIndex() {
+	if (getMeta('keyword_index') === '1') return;
+	const chunks = db
+		.prepare(
+			`SELECT c.id, c.text, c.start, c.end, i.file_path FROM chunks c JOIN items i ON i.id = c.item_id`
+		)
+		.all() as { id: number; text: string; start: number | null; end: number | null; file_path: string | null }[];
+	const texts = new Map<string, string | null>();
+	const fileText = (rel: string) => {
+		if (!texts.has(rel)) {
+			const abs = locateFileSync(rel);
+			texts.set(rel, abs ? decodeText(new Uint8Array(readFileSync(abs))) : null);
+		}
+		return texts.get(rel);
+	};
+	const insert = db.prepare(`INSERT INTO chunks_fts (rowid, text) VALUES (?, ?)`);
+	let missing = 0;
+	db.transaction(() => {
+		db.exec(`DELETE FROM chunks_fts`);
+		for (const c of chunks) {
+			let text = c.text;
+			if (c.start !== null && c.end !== null && c.file_path) {
+				const file = fileText(c.file_path);
+				if (file === null || file === undefined) {
+					missing++;
+					continue;
+				}
+				text = file.slice(c.start, c.end);
+			}
+			insert.run(c.id, text);
+		}
+		setMeta('keyword_index', '1');
+	})();
+	console.log(
+		`[migrate] keyword index built for ${chunks.length - missing} chunks` +
+			(missing ? ` (${missing} skipped: file missing)` : '')
+	);
 }

@@ -2,14 +2,234 @@ import { checkEmbedModel, db, ensureVectorTable, hasVectorTable } from './db';
 import { cancellableChatClient, embed } from './ollama';
 import { config } from './config';
 import { readItemFile } from './ingest';
-import type { AskEvent, SearchHit } from '#lib/types.ts';
+import type { AskEvent, ItemKind, SearchHit } from '#lib/types.ts';
 
-export async function search(query: string, k = 8): Promise<SearchHit[]> {
-	if (!hasVectorTable()) return [];
-	checkEmbedModel();
-	// EmbeddingGemma's query prompt format.
-	const [vec] = await embed([`task: search result | query: ${query}`]);
-	ensureVectorTable(vec.length); // validates the dimension too
+/**
+ * Hybrid retrieval. Embeddings find passages close in *meaning*, but miss exact names: a question
+ * about `email-replaced` ranks passages about that email above the one line that queues it. So
+ * terms that look exact (in backticks or quotes, or identifier-shaped like queueMail or
+ * email-replaced) are also looked up in the keyword index, and the lines containing them are
+ * returned with line numbers. Both kinds go to the model.
+ */
+
+/** Chunks close in meaning, when there are no exact matches (~1200 chars each). */
+const MEANING_HITS = 8;
+/** ...and when there are, so the prompt stays about the same size. */
+const MEANING_HITS_WITH_EXACT = 6;
+/** Most characters of exact-match lines to include (~1,400 tokens). */
+const EXACT_BUDGET = 5000;
+/** Lines of context around each matching line. */
+const CONTEXT_LINES = 2;
+/** Longer lines (minified code, data) are cut. */
+const MAX_LINE = 200;
+/** Only this many best keyword-matching chunks are looked at for lines. */
+const MAX_KEYWORD_CHUNKS = 60;
+
+export interface Terms {
+	/** Searched for literally (case-insensitive). */
+	words: string[];
+	/** File extensions like ".ts": exact matches are limited to those files. */
+	exts: string[];
+}
+
+const EXT = /^\*?\.[A-Za-z0-9]{1,10}$/;
+/** Identifier-shaped: has _ or $, inner - . or /, camelCase, or letters next to digits. */
+const IDENTIFIER = /[_$]|\w[-./]\w|[a-z][A-Z]|[A-Za-z]\d|\d[A-Za-z]/;
+
+/** The exact terms in a question: `backticked`, "quoted", and identifier-shaped words. */
+export function extractTerms(question: string): Terms {
+	const found: string[] = [];
+	const rest = question.replace(/`([^`]+)`|"([^"]+)"/g, (_, a: string, b: string) => {
+		found.push((a ?? b).trim());
+		return ' ';
+	});
+	for (const raw of rest.match(/[\p{L}\p{N}_$./*-]+/gu) ?? []) {
+		const tok = raw.replace(/[.,;:!?]+$/, '');
+		if (EXT.test(tok) || IDENTIFIER.test(tok)) found.push(tok);
+	}
+	const words = new Map<string, string>();
+	const exts = new Set<string>();
+	for (const f of found) {
+		if (EXT.test(f)) exts.add(f.replace(/^\*/, '').toLowerCase());
+		else if (f.length >= 3) words.set(f.toLowerCase(), f); // the index can't match shorter terms
+	}
+	return { words: [...words.values()], exts: [...exts] };
+}
+
+/** FTS5 query for one literal term: a quoted phrase, which the trigram tokenizer matches as a substring. */
+const ftsPhrase = (term: string) => `"${term.replace(/"/g, '""')}"`;
+
+interface ChunkRow {
+	id: number;
+	item_id: number;
+	kind: ItemKind;
+	title: string;
+	file_path: string | null;
+	sha256: string | null;
+	text: string;
+	start: number | null;
+	end: number | null;
+}
+
+/** Text of items' files, read once per search. Null if the file is gone. */
+function fileReader() {
+	const cache = new Map<string, ReturnType<typeof readItemFile>>();
+	return (path: string, sha: string | null) => {
+		if (!cache.has(path)) cache.set(path, readItemFile(path, sha));
+		return cache.get(path)!;
+	};
+}
+
+/** Offsets where each line starts, for turning a character offset into a line number. */
+function lineStarts(text: string): number[] {
+	const starts = [0];
+	for (let i = text.indexOf('\n'); i !== -1; i = text.indexOf('\n', i + 1)) starts.push(i + 1);
+	return starts;
+}
+function lineAt(starts: number[], offset: number): number {
+	let lo = 0;
+	let hi = starts.length - 1;
+	while (lo < hi) {
+		const mid = (lo + hi + 1) >> 1;
+		if (starts[mid] <= offset) lo = mid;
+		else hi = mid - 1;
+	}
+	return lo; // 0-based
+}
+
+/** Lines containing the question's exact terms, with a little context, best first. */
+async function exactHits(terms: Terms, queryVec: Buffer, read: ReturnType<typeof fileReader>): Promise<SearchHit[]> {
+	if (!terms.words.length) return [];
+	const total = (db.prepare(`SELECT count(*) AS n FROM chunks`).get() as { n: number }).n;
+	const matchIds = db.prepare(`SELECT rowid AS id FROM chunks_fts WHERE chunks_fts MATCH ?`).pluck();
+
+	// Weigh each term by how rare it is: a term in 3 chunks says more than one in 300.
+	const weight = new Map<string, number>();
+	const chunkScore = new Map<number, number>();
+	for (const term of terms.words) {
+		const ids = matchIds.all(ftsPhrase(term)) as number[];
+		if (!ids.length) continue;
+		const w = Math.log(1 + total / ids.length);
+		weight.set(term.toLowerCase(), w);
+		for (const id of ids) chunkScore.set(id, (chunkScore.get(id) ?? 0) + w);
+	}
+	if (!chunkScore.size) return [];
+
+	const best = [...chunkScore.entries()]
+		.sort((a, b) => b[1] - a[1])
+		.slice(0, MAX_KEYWORD_CHUNKS)
+		.map(([id]) => id);
+	let chunks = db
+		.prepare(
+			`SELECT c.id, c.item_id, i.kind, i.title, i.file_path, i.sha256, c.text, c.start, c.end
+			 FROM chunks c JOIN items i ON i.id = c.item_id
+			 WHERE c.id IN (${best.map(() => '?').join(',')})`
+		)
+		.all(...best) as ChunkRow[];
+	if (terms.exts.length) {
+		const inExts = chunks.filter((c) => terms.exts.some((e) => c.file_path?.toLowerCase().endsWith(e)));
+		if (inExts.length) chunks = inExts; // if nothing has that extension, don't filter
+	}
+
+	// How close in meaning each chunk is, to order matches that are otherwise equally good.
+	const distance = new Map<number, number>();
+	for (const r of db
+		.prepare(
+			`SELECT chunk_id, vec_distance_cosine(embedding, ?) AS d FROM vec_chunks
+			 WHERE chunk_id IN (${chunks.map(() => '?').join(',')})`
+		)
+		.all(queryVec, ...chunks.map((c) => BigInt(c.id))) as { chunk_id: number; d: number }[])
+		distance.set(Number(r.chunk_id), r.d);
+
+	// Matching lines per item (a file can have several matching chunks).
+	interface Source {
+		chunk: ChunkRow;
+		text: string;
+		lines: string[];
+		current: boolean;
+		hits: Map<number, number>; // line index -> score
+		distance: number;
+	}
+	const sources = new Map<number, Source>();
+	const words = [...weight.keys()];
+	for (const chunk of chunks) {
+		let full = chunk.text;
+		let current = true;
+		let from = 0;
+		let to = full.length;
+		if (chunk.start !== null && chunk.end !== null && chunk.file_path) {
+			const file = await read(chunk.file_path, chunk.sha256);
+			if (!file) continue;
+			full = file.text;
+			current = file.current;
+			from = chunk.start;
+			to = chunk.end;
+		}
+		const src =
+			sources.get(chunk.item_id) ??
+			({ chunk, text: full, lines: full.split('\n'), current, hits: new Map(), distance: Infinity } as Source);
+		src.distance = Math.min(src.distance, distance.get(chunk.id) ?? 1);
+		sources.set(chunk.item_id, src);
+		const starts = lineStarts(full);
+		const lower = full.toLowerCase();
+		for (const word of words) {
+			for (let at = lower.indexOf(word, from); at !== -1 && at < to; at = lower.indexOf(word, at + 1)) {
+				const line = lineAt(starts, at);
+				if (src.hits.has(line)) continue;
+				const text = src.lines[line].toLowerCase();
+				src.hits.set(line, words.reduce((s, w) => s + (text.includes(w) ? weight.get(w)! : 0), 0));
+			}
+		}
+	}
+
+	// Windows of context around matching lines; overlapping windows merge.
+	const hits: (SearchHit & { score: number })[] = [];
+	for (const src of sources.values()) {
+		const lines = [...src.hits.keys()].sort((a, b) => a - b);
+		let i = 0;
+		while (i < lines.length) {
+			const first = Math.max(0, lines[i] - CONTEXT_LINES);
+			let last = Math.min(src.lines.length - 1, lines[i] + CONTEXT_LINES);
+			let score = src.hits.get(lines[i])!;
+			while (i + 1 < lines.length && lines[i + 1] - CONTEXT_LINES <= last + 1) {
+				i++;
+				last = Math.min(src.lines.length - 1, lines[i] + CONTEXT_LINES);
+				score = Math.max(score, src.hits.get(lines[i])!);
+			}
+			i++;
+			const text = src.lines
+				.slice(first, last + 1)
+				.map((l, k) => `${first + k + 1}| ${l.length > MAX_LINE ? l.slice(0, MAX_LINE) + '…' : l}`)
+				.join('\n');
+			hits.push({
+				item_id: src.chunk.item_id,
+				kind: src.chunk.kind,
+				title: src.chunk.title,
+				path: src.chunk.file_path ?? undefined,
+				lines: { start: first + 1, end: last + 1 },
+				text,
+				distance: src.distance,
+				match: 'exact',
+				score,
+				note: src.current ? undefined : 'The file changed since it was indexed; other matches may be missing.'
+			});
+		}
+	}
+
+	// Best first: rarer terms, then closer in meaning. Then fill the budget.
+	hits.sort((a, b) => b.score - a.score || a.distance - b.distance || (a.path ?? '').localeCompare(b.path ?? ''));
+	const out: SearchHit[] = [];
+	let used = 0;
+	for (const { score: _, ...hit } of hits) {
+		if (out.length && used + hit.text.length > EXACT_BUDGET) continue;
+		out.push(hit);
+		used += hit.text.length;
+	}
+	return out;
+}
+
+/** Chunks closest in meaning to the question. */
+async function meaningHits(queryVec: Buffer, k: number, read: ReturnType<typeof fileReader>): Promise<SearchHit[]> {
 	const rows = db
 		.prepare(
 			`SELECT c.item_id, i.kind, i.title, c.text, v.distance, c.start, c.end, i.file_path, i.sha256
@@ -18,7 +238,7 @@ export async function search(query: string, k = 8): Promise<SearchHit[]> {
 			 JOIN items i ON i.id = c.item_id
 			 ORDER BY v.distance`
 		)
-		.all(Buffer.from(new Float32Array(vec).buffer), k) as (SearchHit & {
+		.all(queryVec, k) as (Omit<SearchHit, 'match'> & {
 		start: number | null;
 		end: number | null;
 		file_path: string | null;
@@ -26,35 +246,57 @@ export async function search(query: string, k = 8): Promise<SearchHit[]> {
 	})[];
 
 	// Chunks of text files are ranges of the file: read them from the files themselves.
-	const files = new Map<string, ReturnType<typeof readItemFile>>();
 	return Promise.all(
-		rows.map(async ({ start, end, file_path, sha256, ...hit }): Promise<SearchHit> => {
+		rows.map(async ({ start, end, file_path, sha256, ...row }): Promise<SearchHit> => {
+			const hit: SearchHit = { ...row, match: 'meaning', path: file_path ?? undefined };
 			if (start === null || end === null || !file_path) return hit;
-			if (!files.has(file_path)) files.set(file_path, readItemFile(file_path, sha256));
-			const file = await files.get(file_path)!;
+			const file = await read(file_path, sha256);
 			if (!file) return { ...hit, text: '', note: 'The file is missing.' };
 			const text = file.text.slice(start, end);
-			return file.current ? { ...hit, text } : { ...hit, text, note: 'The file changed since it was indexed; this excerpt may be off.' };
+			return file.current
+				? { ...hit, text }
+				: { ...hit, text, note: 'The file changed since it was indexed; this excerpt may be off.' };
 		})
 	);
 }
 
-/** How many best-matching chunks (~1200 chars each, ~3k tokens total) to send with a question. */
-const ANSWER_CHUNKS = 8;
+/** Exact-term matches (if the question has exact terms), then passages close in meaning. */
+export async function search(query: string): Promise<SearchHit[]> {
+	if (!hasVectorTable()) return [];
+	checkEmbedModel();
+	// EmbeddingGemma's query prompt format.
+	const [vec] = await embed([`task: search result | query: ${query}`]);
+	ensureVectorTable(vec.length); // validates the dimension too
+	const queryVec = Buffer.from(new Float32Array(vec).buffer);
+	const read = fileReader();
+	const exact = await exactHits(extractTerms(query), queryVec, read);
+	const meaning = await meaningHits(queryVec, exact.length ? MEANING_HITS_WITH_EXACT : MEANING_HITS, read);
+	return [...exact, ...meaning];
+}
 
 const SYSTEM_PROMPT =
-	'Answer using only the numbered sources, which are excerpts from documents. ' +
-	'Cite sources like [1]. If the sources do not contain the answer, say so.';
+	'Answer using only the numbered sources. Some are exact matches: lines from a file that contain ' +
+	'a term from the question, each line prefixed with its line number (like "124| code"). Others are ' +
+	'passages close in meaning. Cite sources like [1]. When asked where something is, give the file ' +
+	'path and line number. If the sources do not contain the answer, say so.';
 
 const NS_PER_SECOND = 1e9;
 
+function describe(s: SearchHit, i: number): string {
+	const where =
+		s.match === 'exact'
+			? `${s.path ?? s.title}, lines ${s.lines?.start}-${s.lines?.end} (exact match)`
+			: `${s.path ?? s.title} (${s.kind})`;
+	return `[${i + 1}] ${where}\n${s.text}`;
+}
+
 /**
- * Retrieval-augmented answer from the best-matching excerpts, streamed as events: sources first,
+ * Retrieval-augmented answer from the best-matching sources, streamed as events: sources first,
  * then answer tokens as they are generated, then token counts and timings.
  * Aborting `signal` stops generation in Ollama too.
  */
 export async function* streamAnswer(question: string, signal: AbortSignal): AsyncGenerator<AskEvent> {
-	const sources = await search(question, ANSWER_CHUNKS);
+	const sources = await search(question);
 	yield { type: 'sources', sources };
 	if (!sources.length) {
 		yield { type: 'token', text: 'Nothing in the library yet.' };
@@ -64,9 +306,7 @@ export async function* streamAnswer(question: string, signal: AbortSignal): Asyn
 
 	if (signal.aborted) return; // superseded while searching: don't queue work in Ollama
 
-	const context = sources
-		.map((s, i) => `[${i + 1}] (${s.kind}) ${s.title}\n${s.text}`)
-		.join('\n\n---\n\n');
+	const context = sources.map(describe).join('\n\n---\n\n');
 	const stream = await cancellableChatClient(signal).chat({
 		model: config.chatModel,
 		stream: true,

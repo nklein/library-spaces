@@ -26,7 +26,13 @@ export interface SearchHit {
 	kind: ItemKind;
 	title: string;
 	text: string;
+	/** Cosine distance from the question (0 = same meaning). */
 	distance: number;
+	/** 'exact': lines containing a term from the question; 'meaning': a chunk close in meaning. */
+	match: 'exact' | 'meaning';
+	/** For exact matches: the file and the line numbers shown (1-based, inclusive). */
+	path?: string;
+	lines?: { start: number; end: number };
 	/** Set when the excerpt may not match what was indexed (the file changed or is missing). */
 	note?: string;
 }

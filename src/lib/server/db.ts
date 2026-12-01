@@ -88,6 +88,18 @@ const cardColumns = new Set(
 );
 // Stacking order on the space: higher is drawn on top.
 if (!cardColumns.has('z')) db.exec(`ALTER TABLE space_cards ADD COLUMN z INTEGER NOT NULL DEFAULT 0`);
+// Keyword index over chunk text, for exact terms (names, identifiers) that embeddings miss.
+// Trigram tokens match any substring of 3+ characters, case-insensitively. It is contentless: only
+// the index is stored, not the text (that stays in the files). Rows share ids with chunks.
+db.exec(`
+	CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(
+		text, content = '', contentless_delete = 1, tokenize = 'trigram'
+	);
+	CREATE TRIGGER IF NOT EXISTS chunks_fts_delete AFTER DELETE ON chunks BEGIN
+		DELETE FROM chunks_fts WHERE rowid = old.id;
+	END;
+`);
+
 // A file's path identifies its item: dropping a file at the same path again re-indexes that item.
 db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS items_file_path ON items(file_path) WHERE file_path IS NOT NULL`);
 

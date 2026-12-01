@@ -105,11 +105,21 @@
 				<div class="meta">
 					{#if numbered}<strong>[{i + 1}]</strong>{/if}
 					<span class="kind">{h.kind}</span>
-					<a href="/item/{h.item_id}">{h.title}</a>
-					<span class="muted score">{(1 - h.distance).toFixed(3)}</span>
+					<a href="/item/{h.item_id}" title={h.path}>{h.title}</a>
+					{#if h.match === 'exact'}
+						<span class="muted small">lines {h.lines?.start}–{h.lines?.end}</span>
+						<span class="score exact" title="Contains a term from your question">exact</span>
+					{:else}
+						<span class="muted score" title="Closeness in meaning (1 = same)">{(1 - h.distance).toFixed(3)}</span>
+					{/if}
 				</div>
+				{#if h.path && h.path !== h.title}<p class="muted small path">{h.path}</p>{/if}
 				{#if h.note}<p class="muted small">{h.note}</p>{/if}
-				<p>{h.text.slice(0, 400)}{h.text.length > 400 ? '…' : ''}</p>
+				{#if h.match === 'exact'}
+					<pre class="lines">{h.text}</pre>
+				{:else}
+					<p>{h.text.slice(0, 400)}{h.text.length > 400 ? '…' : ''}</p>
+				{/if}
 			</li>
 		{/each}
 	</ol>
@@ -119,9 +129,9 @@
 
 <div class="cols">
 	<section>
-		<h2>Semantic search</h2>
+		<h2>Search</h2>
 		<form method="GET" class="bar">
-			<input name="q" value={data.q} placeholder="Find things by meaning…" />
+			<input name="q" value={data.q} placeholder="Find things by meaning, or `exact names` in backticks…" />
 			<button>Search</button>
 		</form>
 		{#if data.error}
@@ -196,6 +206,9 @@
 	.hits p { margin: 0.5rem 0 0; font-size: 0.9rem; white-space: pre-wrap; overflow-wrap: anywhere; }
 	.hits li:target { border-color: var(--accent); }
 	.meta { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
+	.lines { margin: 0.5rem 0 0; font-size: 0.78rem; white-space: pre; overflow-x: auto; }
+	.path { overflow-wrap: anywhere; }
+	.exact { color: var(--accent); font-weight: 600; }
 	.score { margin-left: auto; font-size: 0.8rem; font-variant-numeric: tabular-nums; }
 	.answer { white-space: pre-wrap; }
 	.cursor { animation: blink 1s steps(2) infinite; color: var(--accent); }

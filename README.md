@@ -56,8 +56,13 @@ Open http://localhost:5180.
 - **Item** (`/item/:id`): folder breadcrumbs and per-type rendering of the file as it is now. Code via Shiki, LaTeX display
   math via KaTeX (plus highlighted source), Markdown via marked, images inline. "Remove from
   library" removes the item from the index and adds an exclude rule; its file stays in `data/files/`.
-- **Search & ask** (`/search`): nearest-neighbour search over chunks. Asking sends the 8 best-matching
-  chunks to `CHAT_MODEL` and streams the answer, with citations, as it is written (`POST /search/ask`,
+- **Search & ask** (`/search`): hybrid retrieval. Passages close in meaning come from the
+  embeddings (nearest neighbours over chunks). Exact terms in the question (`backticked`, "quoted",
+  or identifier-shaped like `queueMail` or `email-replaced`) are also looked up in a keyword index
+  (SQLite FTS5, trigram, contentless: it stores only the index), and the matching lines come back
+  with line numbers and a little context; a backticked extension like `.ts` limits those to such
+  files. Asking sends the exact-match lines plus 6 passages (8 when nothing matched exactly) to
+  `CHAT_MODEL` and streams the answer, with citations, as it is written (`POST /search/ask`,
   newline-delimited JSON). Stop cancels the request in Ollama, and a new question cancels any
   unfinished one, since Ollama answers one request at a time.
 
