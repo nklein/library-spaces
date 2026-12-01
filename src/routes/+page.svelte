@@ -36,11 +36,10 @@
 {#if data.view === 'spaces'}
 	{#key data.space.id}
 		<SpaceView
-			space={data.space}
-			cards={data.cards}
-			arrows={data.arrows}
+			spaces={data.spaces}
+			startId={data.space.id}
 			items={data.items}
-			tagSuggestions={[...new Set(data.spaces.flatMap((s) => s.tags))].sort()}
+			tagSuggestions={[...new Set(data.spaces.flatMap((s) => s.space.tags))].sort()}
 			{switcher}
 		/>
 	{/key}

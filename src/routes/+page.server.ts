@@ -1,7 +1,7 @@
 import { browse, folderOf, inside, type Folder } from '#lib/browse.ts';
 import { kindCounts, listItems } from '#lib/server/db.ts';
 import { defaultSpace, getSpace, listSpaces, spaceArrows, spaceCards } from '#lib/server/spaces.ts';
-import { KINDS, type ItemKind } from '#lib/types.ts';
+import { KINDS, type ItemKind, type SpaceData } from '#lib/types.ts';
 import { error } from '@sveltejs/kit';
 import type { PageServerLoad } from './$types';
 
@@ -18,13 +18,17 @@ export const load: PageServerLoad = ({ url }) => {
 		const id = url.searchParams.get('space');
 		const space = id ? getSpace(Number(id)) : defaultSpace();
 		if (!space) error(404, 'No such space');
+		// Every space comes along, so the navigator can blend between them without loading.
+		const spaces: SpaceData[] = listSpaces().map((s) => ({
+			space: s,
+			cards: spaceCards(s.id),
+			arrows: spaceArrows(s.id)
+		}));
 		return {
 			view,
 			fullBleed: true, // the layout lets the canvas fill the window below the header
 			space,
-			spaces: listSpaces(),
-			cards: spaceCards(space.id),
-			arrows: spaceArrows(space.id),
+			spaces,
 			items: listItems(),
 			counts
 		};

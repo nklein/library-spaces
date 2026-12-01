@@ -88,6 +88,13 @@ export interface SpaceArrow {
 	bend_y: number | null;
 }
 
+/** Everything needed to show a space. */
+export interface SpaceData {
+	space: Space;
+	cards: SpaceCard[];
+	arrows: SpaceArrow[];
+}
+
 /** Changes the canvas sends to POST /spaces/:id. */
 export type SpaceOp =
 	| { op: 'view'; scale: number; center_x: number; center_y: number }

@@ -15,9 +15,8 @@
 		ARROW_STYLES,
 		type ArrowStyle,
 		type Item,
-		type Space,
 		type SpaceArrow,
-		type SpaceCard,
+		type SpaceData,
 		type SpaceOp
 	} from '#lib/types.ts';
 	import FolderPicker from './FolderPicker.svelte';
@@ -25,21 +24,21 @@
 	import SpaceDetails from './SpaceDetails.svelte';
 
 	/**
-	 * One space: an infinite canvas of cards. World coordinates are canvas pixels at scale 1; the
-	 * view is the world point shown at the canvas center plus the scale, so a smaller window still
-	 * opens centered on the same spot. Mount it inside {#key space.id} so switching spaces starts fresh.
+	 * Spaces: infinite canvases of cards, one shown at a time, with a dial on the right edge to move
+	 * between them. World coordinates are canvas pixels at scale 1; a space's view is the world
+	 * point shown at the canvas center plus the scale, so a smaller window still opens centered on
+	 * the same spot. Mount it inside {#key} on the requested space so a reload starts fresh.
 	 */
 	let {
-		space,
-		cards,
-		arrows: initialArrows,
+		spaces,
+		startId,
 		items,
 		tagSuggestions = [],
 		switcher
 	}: {
-		space: Space;
-		cards: SpaceCard[];
-		arrows: SpaceArrow[];
+		spaces: SpaceData[];
+		/** The space to show first. */
+		startId: number;
 		items: Item[];
 		/** Tags used on other spaces. */
 		tagSuggestions?: string[];
@@ -55,27 +54,47 @@
 	const GRID_SPACING = 24;
 	const SNAP = GRID_SPACING / 2;
 
-	// Starting state, read once (this component is remounted for another space).
+	type View = { scale: number; cx: number; cy: number };
+	type Positions = Record<number, { x: number; y: number; z: number }>;
+	/** Everything about one space that can change while it's open. */
+	interface SpaceState {
+		id: number;
+		view: View;
+		positions: Positions;
+		arrows: SpaceArrow[];
+		/** Name and tags, as edited in the details dialog. */
+		info: { name: string; tags: string[] };
+	}
+
+	// Starting state, read once (this component is remounted when the page reloads).
 	function initial() {
-		return {
-			view: { scale: space.scale, cx: space.center_x, cy: space.center_y },
-			positions: Object.fromEntries(cards.map((c) => [c.item_id, { x: c.x, y: c.y, z: c.z }])),
-			arrows: initialArrows.map((a) => ({ ...a })),
-			info: { name: space.name, tags: [...space.tags] }
-		};
+		const store: Record<number, SpaceState> = {};
+		for (const { space, cards, arrows } of spaces) {
+			store[space.id] = {
+				id: space.id,
+				view: { scale: space.scale, cx: space.center_x, cy: space.center_y },
+				positions: Object.fromEntries(cards.map((c) => [c.item_id, { x: c.x, y: c.y, z: c.z }])),
+				arrows: arrows.map((a) => ({ ...a })),
+				info: { name: space.name, tags: [...space.tags] }
+			};
+		}
+		return { store, current: startId };
 	}
 	const start = initial();
+	/** All spaces' state. The open space's is also in the variables below, which the tools use. */
+	const store = $state(start.store);
+	/** The open space. */
+	let current = $state(start.current);
 
 	let tool = $state<Tool>('grab');
-	/** The space's name and tags, as edited in the details dialog. */
-	let info = $state(start.info);
+	let info = $state(store[start.current].info);
 	let detailsOpen = $state(false);
-	let view = $state(start.view);
-	let positions = $state<Record<number, { x: number; y: number; z: number }>>(start.positions);
+	let view = $state(store[start.current].view);
+	let positions = $state<Positions>(store[start.current].positions);
 	let heights = $state<Record<number, number>>({});
 	/** Selected cards (item ids). */
 	const selected = new SvelteSet<number>();
-	let arrows = $state<SpaceArrow[]>(start.arrows);
+	let arrows = $state<SpaceArrow[]>(store[start.current].arrows);
 	/** Selected arrows (arrow ids). */
 	const selectedArrows = new SvelteSet<number>();
 	/** Style for new arrows, chosen from the arrow tool's menu. */
@@ -143,9 +162,9 @@
 	// --- Saving -------------------------------------------------------------------------------
 
 	let saveError = $state('');
-	async function send(op: SpaceOp): Promise<{ id?: number }> {
+	async function send(op: SpaceOp, spaceId = current): Promise<{ id?: number }> {
 		try {
-			const res = await fetch(`/spaces/${space.id}`, {
+			const res = await fetch(`/spaces/${spaceId}`, {
 				method: 'POST',
 				headers: { 'content-type': 'application/json' },
 				body: JSON.stringify(op)
@@ -159,19 +178,25 @@
 		}
 	}
 
+	// Pans and zooms are saved a moment after they stop, for the space they happened on.
 	let viewTimer: ReturnType<typeof setTimeout> | undefined;
+	let unsavedView: { id: number; view: View } | null = null;
 	function saveViewSoon() {
+		unsavedView = { id: current, view: { ...view } };
 		clearTimeout(viewTimer);
 		viewTimer = setTimeout(saveView, 400);
 	}
-	function saveView() {
+	function saveView(): Promise<unknown> {
 		clearTimeout(viewTimer);
 		viewTimer = undefined;
-		void send({ op: 'view', scale: view.scale, center_x: view.cx, center_y: view.cy });
+		if (!unsavedView) return Promise.resolve();
+		const { id, view: v } = unsavedView;
+		unsavedView = null;
+		return send({ op: 'view', scale: v.scale, center_x: v.cx, center_y: v.cy }, id);
 	}
 	// Don't lose the last pan or zoom when leaving the page.
 	$effect(() => () => {
-		if (viewTimer) saveView();
+		void saveView();
 	});
 
 	function savePositions(ids: number[]) {
@@ -338,7 +363,7 @@
 		const target = e.target as Element;
 		if (!target.closest('.arrow-tool')) arrowMenu = false;
 		if (!target.closest('.status-area')) detailsOpen = false;
-		if (e.button !== 0 || tool === 'folder') return;
+		if (e.button !== 0 || tool === 'folder' || nav) return; // no editing mid-move between spaces
 		if (target.closest('[data-ui]')) return;
 		const p = local(e);
 		const cardEl = target.closest<HTMLElement>('[data-card]');
@@ -523,8 +548,8 @@
 
 	function onkeydown(e: KeyboardEvent) {
 		onShift(e);
-		// Typing in a field or the details dialog isn't a canvas shortcut.
-		if ((e.target as Element).closest('input, textarea, select, [role=dialog]')) return;
+		// Typing in a field or the details dialog isn't a canvas shortcut, nor is the dial's own keys.
+		if ((e.target as Element).closest('input, textarea, select, [role=dialog], .dial') || nav) return;
 		if (detailsOpen && e.key === 'Escape') {
 			detailsOpen = false;
 			return;
@@ -568,16 +593,274 @@
 	}
 	/** Copy this space (saving the current view first, so the copy opens the same way) and go to it. */
 	async function duplicate() {
-		if (viewTimer) {
-			clearTimeout(viewTimer);
-			viewTimer = undefined;
-		}
+		unsavedView = null;
+		clearTimeout(viewTimer);
 		await send({ op: 'view', scale: view.scale, center_x: view.cx, center_y: view.cy });
 		const { id } = await send({ op: 'duplicate' });
 		if (id !== undefined) await goto(`/?space=${id}`);
 	}
 	const summary = $derived(
 		`${placed.length} card${placed.length === 1 ? '' : 's'} · ${arrowShapes.length} arrow${arrowShapes.length === 1 ? '' : 's'}`
+	);
+
+	// --- Moving between spaces -----------------------------------------------------------------------
+
+	/** Spaces in the navigator's circular list. */
+	const order = $derived(
+		Object.keys(store)
+			.map(Number)
+			.sort((a, b) => a - b)
+	);
+	const index = $derived(order.indexOf(current));
+	const mod = (n: number, m: number) => ((n % m) + m) % m;
+	const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+	/** Smootherstep: eased 0..1, flat at both ends. */
+	const ease = (x: number) => (10 - 15 * x + 6 * x * x) * x * x * x;
+	/** Dragging this fraction of the dial's height moves one space. */
+	const STEP = 0.25;
+
+	/**
+	 * While the dial is in use: `pos` is a position in `order` (2.3 = 30% of the way from the third
+	 * space to the fourth, wrapping around). Null when a single space is simply shown.
+	 */
+	let nav = $state<{ pos: number; base: number; startY: number; dragging: boolean } | null>(null);
+	let settling = 0; // animation frame
+	let dialHeight = $state(0);
+
+	/** The two spaces being blended and how far (eased) from the first to the second. */
+	const scene = $derived.by(() => {
+		if (!nav || order.length < 2) return null;
+		const a = Math.floor(nav.pos);
+		return { A: order[mod(a, order.length)], B: order[mod(a + 1, order.length)], s: ease(nav.pos - a) };
+	});
+
+	/** Put the open space's state back into the store (some of it is reassigned, not mutated). */
+	function syncBack() {
+		store[current].view = view;
+		store[current].arrows = arrows;
+		store[current].info = info;
+	}
+
+	function switchTo(id: number) {
+		if (id === current) return;
+		syncBack();
+		void saveView();
+		current = id;
+		view = store[id].view;
+		positions = store[id].positions;
+		arrows = store[id].arrows;
+		info = store[id].info;
+		selectedArrows.clear();
+		pending = null;
+		hover = null;
+		detailsOpen = false;
+		drag = null;
+		// Update the address (so a reload comes back here) without reloading the page.
+		void goto(`/?space=${id}`, { shallow: true, replace: true });
+	}
+
+	function dialDown(e: PointerEvent) {
+		if (e.button !== 0 || order.length < 2) return;
+		cancelAnimationFrame(settling);
+		if (!nav) {
+			syncBack();
+			void saveView();
+		}
+		const pos = nav?.pos ?? index;
+		nav = { pos, base: pos, startY: e.clientY, dragging: true };
+		(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+		e.preventDefault();
+	}
+	function dialMove(e: PointerEvent) {
+		if (!nav?.dragging || !dialHeight) return;
+		// Down goes forward through the list, up goes back; only the distance dragged matters.
+		nav.pos = nav.base + (e.clientY - nav.startY) / (STEP * dialHeight);
+	}
+	function dialUp() {
+		if (!nav?.dragging) return;
+		nav.dragging = false;
+		settleTo(Math.round(nav.pos));
+	}
+	function dialKey(e: KeyboardEvent) {
+		const step = e.key === 'ArrowDown' || e.key === 'PageDown' ? 1 : e.key === 'ArrowUp' || e.key === 'PageUp' ? -1 : 0;
+		if (!step || order.length < 2) return;
+		e.preventDefault();
+		cancelAnimationFrame(settling);
+		if (!nav) {
+			syncBack();
+			void saveView();
+		}
+		const pos = nav?.pos ?? index;
+		nav = { pos, base: pos, startY: 0, dragging: false };
+		settleTo(Math.round(pos) + step);
+	}
+
+	/** Glide quickly to a whole position, then open that space. */
+	function settleTo(target: number) {
+		if (!nav) return;
+		const from = nav.pos;
+		const duration = Math.min(320, 140 + 220 * Math.abs(target - from));
+		const t0 = performance.now();
+		const frame = (now: number) => {
+			if (!nav) return;
+			const t = Math.min(1, (now - t0) / duration);
+			nav.pos = lerp(from, target, 1 - (1 - t) ** 3);
+			if (t < 1) settling = requestAnimationFrame(frame);
+			else {
+				nav = null;
+				switchTo(order[mod(target, order.length)]);
+			}
+		};
+		settling = requestAnimationFrame(frame);
+	}
+	$effect(() => () => cancelAnimationFrame(settling));
+
+	/** Where a card on space `st` appears on screen, and at what scale. */
+	function screenOf(st: SpaceState, id: number) {
+		const p = st.positions[id];
+		const k = st.view.scale;
+		return { x: (p.x - st.view.cx) * k + width / 2, y: (p.y - st.view.cy) * k + height / 2, k };
+	}
+
+	/** Stacking rank of each card on a space, 0 = bottom. */
+	function ranks(st: SpaceState) {
+		const ids = Object.keys(st.positions)
+			.map(Number)
+			.sort((a, b) => st.positions[a].z - st.positions[b].z || a - b);
+		return new Map(ids.map((id, i) => [id, i]));
+	}
+
+	const TAG_ROW = 28; // px between tags in the list under the view switcher
+
+	/**
+	 * The blended picture between spaces A and B at eased fraction s: cards on both move between
+	 * their two screen positions; cards on only one fade; arrows morph or fade; tags likewise.
+	 */
+	const blend = $derived.by(() => {
+		if (!scene) return null;
+		const { A, B, s } = scene;
+		// Fading uses the square of the eased amount, so things stay faint longer before showing up.
+		const fadeIn = s * s;
+		const fadeOut = (1 - s) * (1 - s);
+		const a = store[A];
+		const b = store[B];
+		const rankA = ranks(a);
+		const rankB = ranks(b);
+		const ids = new Set(
+			[...Object.keys(a.positions), ...Object.keys(b.positions)].map(Number).filter((id) => itemById.has(id))
+		);
+
+		const cards = [...ids].map((id) => {
+			const inA = id in a.positions;
+			const inB = id in b.positions;
+			const ra = inA ? screenOf(a, id) : null;
+			const rb = inB ? screenOf(b, id) : null;
+			const r =
+				ra && rb ? { x: lerp(ra.x, rb.x, s), y: lerp(ra.y, rb.y, s), k: lerp(ra.k, rb.k, s) } : (ra ?? rb)!;
+			const opacity = inA && inB ? 1 : inA ? fadeOut : fadeIn;
+			const z = inA && inB ? lerp(rankA.get(id)!, rankB.get(id)!, s) : inA ? rankA.get(id)! : rankB.get(id)!;
+			return { id, ...r, opacity, z };
+		});
+		cards.sort((p, q) => p.z - q.z);
+		const rect = new Map(
+			cards.map((c) => [c.id, { x: c.x, y: c.y, w: CARD_WIDTH * c.k, h: (heights[c.id] ?? DEFAULT_HEIGHT) * c.k, k: c.k }])
+		);
+
+		// Arrows: pair up arrows joining the same two cards on both spaces, preferring the same style
+		// and direction; pairs morph, the rest fade.
+		const valid = (st: SpaceState) =>
+			st.arrows.filter((x) => x.from_item in st.positions && x.to_item in st.positions && rect.has(x.from_item) && rect.has(x.to_item));
+		const key = (x: SpaceArrow) => [x.from_item, x.to_item].sort((p, q) => p - q).join('-');
+		const listA = valid(a);
+		const listB = valid(b);
+		const unmatchedB = new Set(listB);
+		const pairs: [SpaceArrow, SpaceArrow][] = [];
+		const passes = [
+			(x: SpaceArrow, y: SpaceArrow) => x.style === y.style && x.from_item === y.from_item,
+			(x: SpaceArrow, y: SpaceArrow) => x.style === y.style,
+			() => true
+		];
+		const matchedA = new Set<SpaceArrow>();
+		for (const pass of passes) {
+			for (const x of listA) {
+				if (matchedA.has(x)) continue;
+				const y = [...unmatchedB].find((y) => key(y) === key(x) && pass(x, y));
+				if (!y) continue;
+				matchedA.add(x);
+				unmatchedB.delete(y);
+				pairs.push([x, y]);
+			}
+		}
+		const scaled = (x: SpaceArrow, k: number): SpaceArrow => ({
+			...x,
+			bend_x: x.bend_x === null ? null : x.bend_x * k,
+			bend_y: x.bend_y === null ? null : x.bend_y * k
+		});
+		const screenRect = (st: SpaceState, id: number) => {
+			const r = screenOf(st, id);
+			return { x: r.x, y: r.y, w: CARD_WIDTH * r.k, h: (heights[id] ?? DEFAULT_HEIGHT) * r.k };
+		};
+		type Drawn = { key: string; d: string; style: ArrowStyle; reversed: boolean; opacity: number; k: number };
+		const drawn: Drawn[] = [];
+		for (const [x, y] of pairs) {
+			const rf = rect.get(x.from_item)!;
+			const rt = rect.get(x.to_item)!;
+			const k = (rf.k + rt.k) / 2;
+			const ca = arrowGeometry(scaled(x, a.view.scale), screenRect(a, x.from_item), screenRect(a, x.to_item), 6 * a.view.scale).control;
+			const cb = arrowGeometry(scaled(y, b.view.scale), screenRect(b, y.from_item), screenRect(b, y.to_item), 6 * b.view.scale).control;
+			const control = { x: lerp(ca.x, cb.x, s), y: lerp(ca.y, cb.y, s) };
+			const bend = bendFor(control, rf, rt);
+			const g = arrowGeometry({ ...x, bend_x: bend.x, bend_y: bend.y }, rf, rt, 6 * k);
+			const reversed = y.from_item !== x.from_item;
+			if (x.style === y.style && !reversed) drawn.push({ key: `p${x.id}`, d: g.d, style: x.style, reversed: false, opacity: 1, k });
+			else {
+				drawn.push({ key: `p${x.id}a`, d: g.d, style: x.style, reversed: false, opacity: fadeOut, k });
+				drawn.push({ key: `p${x.id}b`, d: g.d, style: y.style, reversed, opacity: fadeIn, k });
+			}
+		}
+		const lone = (x: SpaceArrow, st: SpaceState, opacity: number, tag: string) => {
+			const rf = rect.get(x.from_item)!;
+			const rt = rect.get(x.to_item)!;
+			const k = (rf.k + rt.k) / 2;
+			const g = arrowGeometry(scaled(x, st.view.scale), rf, rt, 6 * k);
+			drawn.push({ key: `${tag}${x.id}`, d: g.d, style: x.style, reversed: false, opacity, k });
+		};
+		for (const x of listA) if (!matchedA.has(x)) lone(x, a, fadeOut, 'a');
+		for (const y of unmatchedB) lone(y, b, fadeIn, 'b');
+
+		// Tags: shared ones slide between their places in the two lists; the rest fade.
+		const tags = new Map<string, { tag: string; y: number; opacity: number }>();
+		const lower = (t: string) => t.toLowerCase();
+		a.info.tags.forEach((tag, i) => {
+			const j = b.info.tags.findIndex((t) => lower(t) === lower(tag));
+			tags.set(lower(tag), j < 0 ? { tag, y: i * TAG_ROW, opacity: fadeOut } : { tag, y: lerp(i, j, s) * TAG_ROW, opacity: 1 });
+		});
+		b.info.tags.forEach((tag, j) => {
+			if (!tags.has(lower(tag))) tags.set(lower(tag), { tag, y: j * TAG_ROW, opacity: fadeIn });
+		});
+
+		// Dots: blend the two views.
+		const k = lerp(a.view.scale, b.view.scale, s);
+		const ox = lerp(width / 2 - a.view.cx * a.view.scale, width / 2 - b.view.cx * b.view.scale, s);
+		const oy = lerp(height / 2 - a.view.cy * a.view.scale, height / 2 - b.view.cy * b.view.scale, s);
+
+		return {
+			A, B, s, cards, arrows: drawn, tags: [...tags.values()],
+			tagRows: Math.max(a.info.tags.length, b.info.tags.length), bg: { k, ox, oy }
+		};
+	});
+
+	/** The tag list under the view switcher: this space's, or the blend while moving. */
+	const tagRows = $derived(blend ? blend.tags : info.tags.map((tag, i) => ({ tag, y: i * TAG_ROW, opacity: 1 })));
+	const tagListHeight = $derived((blend ? blend.tagRows : info.tags.length) * TAG_ROW);
+	/** Dot backdrop: the open space's view, or the blend. */
+	const bg = $derived(blend ? blend.bg : { k: view.scale, ox: originX, oy: originY });
+
+	/** "Name 12 cards" lines for the name button, which rolls from one space's to the next. */
+	const cardCount = (st: SpaceState) => Object.keys(st.positions).filter((id) => itemById.has(Number(id))).length;
+	let lineWidths = $state<Record<number, number>>({});
+	const nameLines = $derived(
+		blend ? [blend.A, blend.B].map((id) => ({ id, st: store[id] })) : [{ id: current, st: store[current] }]
 	);
 
 	function straighten(arrow: SpaceArrow) {
@@ -619,11 +902,48 @@
 	{onpointermove}
 	{onpointerup}
 	onpointercancel={onpointerup}
-	style:background-size="{GRID_SPACING * view.scale}px {GRID_SPACING * view.scale}px"
-	style:background-position="{originX - SNAP * view.scale}px {originY - SNAP * view.scale}px"
+	style:background-size="{GRID_SPACING * bg.k}px {GRID_SPACING * bg.k}px"
+	style:background-position="{bg.ox - SNAP * bg.k}px {bg.oy - SNAP * bg.k}px"
 	role="application"
 	aria-label="Space {info.name}"
 >
+	{#if blend}
+		<!-- Between two spaces: everything in screen coordinates, blended. -->
+		<div class="blend" aria-hidden="true">
+			{#each blend.cards as c (c.id)}
+				<div
+					class="placed"
+					style:transform="translate({c.x}px, {c.y}px) scale({c.k})"
+					style:opacity={c.opacity}
+					style:width="{CARD_WIDTH}px"
+					bind:offsetHeight={heights[c.id]}
+				>
+					<ItemCard item={itemById.get(c.id)!} />
+				</div>
+			{/each}
+			<svg class="arrows" width="1" height="1">
+				<defs>
+					<marker id="head-blend" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+						<path d="M0,0 L10,5 L0,10 z" class="head" />
+					</marker>
+				</defs>
+				{#each blend.arrows as a (a.key)}
+					{@const end = a.reversed ? headAtStart(a.style) : headAtEnd(a.style)}
+					{@const begin = a.reversed ? headAtEnd(a.style) : headAtStart(a.style)}
+					<g class="arrow" opacity={a.opacity}>
+						<path
+							class="line"
+							d={a.d}
+							stroke-width={2 * a.k}
+							stroke-dasharray={isDashed(a.style) ? `${8 * a.k} ${6 * a.k}` : undefined}
+							marker-end={end ? 'url(#head-blend)' : undefined}
+							marker-start={begin ? 'url(#head-blend)' : undefined}
+						/>
+					</g>
+				{/each}
+			</svg>
+		</div>
+	{:else}
 	<div class="world" style:transform="translate({originX}px, {originY}px) scale({view.scale})">
 		{#each stacked as id (id)}
 			{@const item = itemById.get(id)!}
@@ -649,7 +969,7 @@
 			<defs>
 				{#each ['head', 'head-sel'] as m (m)}
 					<marker
-						id="{m}-{space.id}"
+						id="{m}-{current}"
 						viewBox="0 0 10 10"
 						refX="8"
 						refY="5"
@@ -663,7 +983,7 @@
 			</defs>
 			{#each arrowShapes as { arrow, g } (arrow.id)}
 				{@const sel = selectedArrows.has(arrow.id)}
-				{@const head = `url(#${sel ? 'head-sel' : 'head'}-${space.id})`}
+				{@const head = `url(#${sel ? 'head-sel' : 'head'}-${current})`}
 				<g class="arrow" class:sel data-arrow={arrow.id} ondblclick={() => straighten(arrow)} role="none">
 					<path class="hit" d={g.d} stroke-width={14 / view.scale} />
 					<path
@@ -686,6 +1006,7 @@
 			{/if}
 		</svg>
 	</div>
+	{/if}
 
 	{#if drag?.kind === 'sweep' && drag.moved}
 		<div
@@ -761,12 +1082,40 @@
 
 	<div class="corner" data-ui>
 		{@render switcher?.()}
-		<!-- This space's tags; navigation will let you pick them to find related spaces. -->
-		{#if info.tags.length}
-			<ul class="space-tags" aria-label="Tags">
-				{#each info.tags as tag (tag)}<li class="space-tag">{tag}</li>{/each}
-			</ul>
-		{/if}
+		<!-- This space's tags (blending while moving between spaces). -->
+		<ul class="space-tags" aria-label="Tags" style:height="{tagListHeight}px">
+			{#each tagRows as t (t.tag.toLowerCase())}
+				<li class="space-tag" style:transform="translateY({t.y}px)" style:opacity={t.opacity}>{t.tag}</li>
+			{/each}
+		</ul>
+	</div>
+
+	<!-- The navigator: drag down for the next space, up for the previous (the list wraps around). -->
+	<div
+		class="dial"
+		class:active={nav?.dragging}
+		data-ui
+		bind:clientHeight={dialHeight}
+		onpointerdown={dialDown}
+		onpointermove={dialMove}
+		onpointerup={dialUp}
+		onpointercancel={dialUp}
+		onkeydown={dialKey}
+		role="slider"
+		tabindex="0"
+		aria-label="Spaces: drag down for the next, up for the previous"
+		aria-orientation="vertical"
+		aria-valuemin={1}
+		aria-valuemax={order.length}
+		aria-valuenow={index + 1}
+		aria-valuetext={info.name}
+		title="Drag down for the next space, up for the previous"
+	>
+		<span class="dial-count">{index + 1}<span class="muted">/{order.length}</span></span>
+		<div
+			class="ridges"
+			style:background-position-y="{(nav ? nav.pos : index) * STEP * dialHeight}px"
+		></div>
 	</div>
 
 	<div class="status-area" data-ui>
@@ -788,9 +1137,22 @@
 			title="Rename, tag or duplicate this space"
 			onclick={() => (detailsOpen = !detailsOpen)}
 		>
-			<strong>{info.name}</strong>
-			<span class="muted">
-				{placed.length} card{placed.length === 1 ? '' : 's'}{#if status}{' · '}{status}{/if}
+			<!-- While moving between spaces, the line rolls up from one space's name to the next and
+			     the button resizes between their widths. -->
+			<span
+				class="roll"
+				style:width={blend ? `${lerp(lineWidths[blend.A] ?? 0, lineWidths[blend.B] ?? 0, blend.s)}px` : undefined}
+			>
+				<span class="lines" style:transform={blend ? `translateY(${-blend.s * 1.5}em)` : undefined}>
+					{#each nameLines as l (l.id)}
+						<span class="line" bind:offsetWidth={lineWidths[l.id]}>
+							<strong>{l.st.info.name}</strong>
+							<span class="muted">
+								{cardCount(l.st)} card{cardCount(l.st) === 1 ? '' : 's'}{#if !blend && status}{' · '}{status}{/if}
+							</span>
+						</span>
+					{/each}
+				</span>
 			</span>
 			{#if saveError}<span class="error">{saveError}</span>{/if}
 		</button>
@@ -799,6 +1161,7 @@
 
 <style>
 	.canvas {
+		--dial: 1.6rem;
 		position: absolute;
 		inset: 0;
 		overflow: hidden;
@@ -866,20 +1229,43 @@
 	.tool svg { width: 100%; height: 100%; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 
 	.corner {
-		position: absolute; right: 0.75rem; top: 0.75rem; z-index: 2; cursor: default;
+		position: absolute; right: calc(var(--dial) + 0.75rem); top: 0.75rem; z-index: 2; cursor: default;
 		display: flex; flex-direction: column; align-items: flex-end; gap: 0.6rem;
 	}
-	.space-tags { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; align-items: flex-end; gap: 0.3rem; }
+	.space-tags { list-style: none; margin: 0; padding: 0; position: relative; width: 100%; }
 	.space-tag {
+		position: absolute; right: 0; top: 0; white-space: nowrap;
 		font-size: 0.8rem; padding: 0.1rem 0.6rem; border-radius: 999px; background: var(--surface);
 		border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border)); box-shadow: 0 1px 3px rgb(0 0 0 / 0.06);
 	}
+	.blend { position: absolute; inset: 0; pointer-events: none; }
+	.blend .placed { left: 0; top: 0; transform-origin: 0 0; }
+
+	.dial {
+		position: absolute; top: 0; right: 0; bottom: 0; width: var(--dial); z-index: 3;
+		background: var(--surface); border-left: 1px solid var(--border); cursor: ns-resize; touch-action: none;
+	}
+	.dial:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+	.dial.active { cursor: grabbing; }
+	.ridges {
+		position: absolute; inset: 2.2rem 0.3rem 0.5rem;
+		background-image: repeating-linear-gradient(to bottom, var(--card-border) 0 1px, transparent 1px 10px);
+		border-radius: 4px;
+	}
+	.dial-count {
+		position: absolute; top: 0.5rem; left: 0; right: 0; text-align: center; font-size: 0.72rem;
+		font-variant-numeric: tabular-nums; line-height: 1.1;
+	}
+	.roll { display: block; height: 1.5em; overflow: hidden; }
+	.lines { display: flex; flex-direction: column; }
+	.line { display: flex; gap: 0.6rem; align-items: baseline; height: 1.5em; width: max-content; white-space: nowrap; }
+
 	.status-area {
 		position: absolute; left: 0.75rem; bottom: 0.75rem; z-index: 2; display: flex; flex-direction: column;
 		align-items: flex-start; gap: 0.5rem; max-width: calc(100% - 1.5rem);
 	}
 	.status {
-		display: flex; gap: 0.6rem; align-items: baseline; flex-wrap: wrap; text-align: left;
+		display: flex; gap: 0.6rem; align-items: center; flex-wrap: wrap; text-align: left; line-height: 1.5;
 		padding: 0.3rem 0.7rem; font-size: 0.85rem; color: var(--text); background: var(--surface);
 		border: 1px solid var(--border); border-radius: 8px;
 	}
