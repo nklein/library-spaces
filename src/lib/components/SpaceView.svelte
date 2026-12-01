@@ -896,6 +896,22 @@
 		blend ? [blend.A, blend.B].map((id) => ({ id, st: store[id] })) : [{ id: current, st: store[current] }]
 	);
 
+	/**
+	 * Double-click a card to open it, or an arrow (in grab mode) to straighten it. Handled here
+	 * rather than on the card: grabbing captures the pointer on the canvas, so the browser sends
+	 * the double-click to the canvas, not to what's under the pointer.
+	 */
+	function ondblclick(e: MouseEvent) {
+		if (nav || tool === 'folder') return;
+		const under = document.elementFromPoint(e.clientX, e.clientY);
+		if (!under || under.closest('[data-ui]')) return;
+		const arrowEl = under.closest<SVGElement>('[data-arrow]');
+		const arrow = arrowEl && arrows.find((a) => a.id === Number(arrowEl.dataset.arrow));
+		if (arrow) return straighten(arrow);
+		const cardEl = under.closest<HTMLElement>('[data-card]');
+		if (cardEl) void goto(`/item/${cardEl.dataset.card}`);
+	}
+
 	function straighten(arrow: SpaceArrow) {
 		if (tool !== 'grab') return;
 		setBend(arrow, null);
@@ -935,6 +951,7 @@
 	{onpointermove}
 	{onpointerup}
 	onpointercancel={onpointerup}
+	{ondblclick}
 	style:background-size="{GRID_SPACING * bg.k}px {GRID_SPACING * bg.k}px"
 	style:background-position="{bg.ox - SNAP * bg.k}px {bg.oy - SNAP * bg.k}px"
 	role="application"
@@ -993,7 +1010,6 @@
 				style:top="{positions[id].y}px"
 				style:width="{CARD_WIDTH}px"
 				bind:offsetHeight={heights[id]}
-				ondblclick={() => goto(`/item/${id}`)}
 				role="group"
 				aria-label={item.title}
 			>
@@ -1021,7 +1037,7 @@
 			{#each arrowShapes as { arrow, g } (arrow.id)}
 				{@const sel = selectedArrows.has(arrow.id)}
 				{@const head = `url(#${sel ? 'head-sel' : 'head'}-${current})`}
-				<g class="arrow" class:sel data-arrow={arrow.id} ondblclick={() => straighten(arrow)} role="none">
+				<g class="arrow" class:sel data-arrow={arrow.id}>
 					<path class="hit" d={g.d} stroke-width={14 / view.scale} />
 					<path
 						class="line"
