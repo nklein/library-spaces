@@ -193,7 +193,35 @@ export async function saveRules(text: string): Promise<RuleError[]> {
 const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** Add a rule excluding exactly this path, e.g. when an item is removed from the library. */
+const REMOVED = 'Removed from library';
+const exactRule = (relPath: string) => `exclude regex ^${escapeRegex(relPath)}$`;
+
+/** Paths excluded by "Remove from library" (a "# Removed from library <date>" comment + exact rule). */
+export function removedPaths(): { path: string; date: string }[] {
+	const lines = current.text.split('\n');
+	const out: { path: string; date: string }[] = [];
+	lines.forEach((line, i) => {
+		const m = line.trim().match(/^# Removed from library\s*(.*)$/);
+		const rule = lines[i + 1]?.trim().match(/^exclude regex \^(.*)\$$/);
+		if (m && rule) out.push({ path: rule[1].replace(/\\(.)/g, '$1'), date: m[1] });
+	});
+	return out;
+}
+
+/** Delete the exact-path exclude rule for `relPath` (and its "Removed from library" comment). */
+export async function unexcludeExactPath(relPath: string): Promise<boolean> {
+	const lines = current.text.split('\n');
+	const at = lines.findIndex((l) => l.trim() === exactRule(relPath));
+	if (at < 0) return false;
+	let from = at;
+	if (lines[from - 1]?.trim().startsWith(`# ${REMOVED}`)) from--;
+	if (from > 0 && !lines[from - 1].trim()) from--; // the blank line excludeExactPath added
+	lines.splice(from, at - from + 1);
+	await saveRules(lines.join('\n'));
+	return true;
+}
+
 export async function excludeExactPath(relPath: string, why: string) {
 	const text = current.text.endsWith('\n') ? current.text : current.text + '\n';
-	await saveRules(`${text}\n# ${why}\nexclude regex ^${escapeRegex(relPath)}$\n`);
+	await saveRules(`${text}\n# ${why}\n${exactRule(relPath)}\n`);
 }

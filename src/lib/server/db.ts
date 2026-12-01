@@ -79,6 +79,8 @@ if (!itemColumns.has('indexed_at')) db.exec(`ALTER TABLE items ADD COLUMN indexe
 if (!itemColumns.has('preview')) db.exec(`ALTER TABLE items ADD COLUMN preview TEXT`);
 // Virtual folder (see Item.folder in types.ts).
 if (!itemColumns.has('folder')) db.exec(`ALTER TABLE items ADD COLUMN folder TEXT`);
+// Removed from the library (see Item.removed_at in types.ts).
+if (!itemColumns.has('removed_at')) db.exec(`ALTER TABLE items ADD COLUMN removed_at TEXT`);
 const chunkColumns = new Set(
 	(db.prepare(`PRAGMA table_info(chunks)`).all() as { name: string }[]).map((c) => c.name)
 );
@@ -170,7 +172,7 @@ export function listItems(kind?: ItemKind): Item[] {
 	// `content` here is only the preview; getItem has the stored text, if any.
 	const sql = `SELECT id, kind, title, source, mime, file_path, folder,
 		coalesce(preview, substr(content, 1, 400)) AS content, tags, created_at
-		FROM items ${kind ? 'WHERE kind = ?' : ''} ORDER BY created_at DESC, id DESC`;
+		FROM items WHERE removed_at IS NULL ${kind ? 'AND kind = ?' : ''} ORDER BY created_at DESC, id DESC`;
 	return (kind ? db.prepare(sql).all(kind) : db.prepare(sql).all()) as Item[];
 }
 
@@ -205,6 +207,26 @@ export function kindCounts(): Record<string, number> {
 		n: number;
 	}[];
 	return Object.fromEntries(rows.map((r) => [r.kind, r.n]));
+}
+
+/**
+ * Remove an item from the library but keep it restorable: its chunks, vectors and keyword entries
+ * go (so it's out of search), the item row stays with its folder and its cards and arrows on
+ * spaces. Its hash is cleared so re-indexing it later really re-indexes.
+ */
+export function softRemoveItem(id: number) {
+	db.transaction(() => {
+		if (hasVectorTable())
+			db.prepare(`DELETE FROM vec_chunks WHERE chunk_id IN (SELECT id FROM chunks WHERE item_id = ?)`).run(id);
+		db.prepare(`DELETE FROM chunks WHERE item_id = ?`).run(id); // a trigger clears chunks_fts
+		db.prepare(`UPDATE items SET removed_at = datetime('now'), sha256 = NULL WHERE id = ?`).run(id);
+	})();
+}
+
+export function listRemovedItems(): Item[] {
+	return db
+		.prepare(`SELECT * FROM items WHERE removed_at IS NOT NULL ORDER BY removed_at DESC, id DESC`)
+		.all() as Item[];
 }
 
 export function deleteItem(id: number) {

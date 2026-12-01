@@ -62,6 +62,11 @@
 		{:else if data.fileStatus === 'missing'}
 			<p class="notice small error">The file is no longer at <code>{data.file?.location}</code>.</p>
 		{/if}
+		{#if item.removed_at}
+			<p class="notice small error">
+				Removed from library {item.removed_at.slice(0, 10)}. <a href="/rules#removed">Restore it on the Rules page</a>.
+			</p>
+		{/if}
 		{#if data.movable}
 			<form
 				method="POST"
@@ -85,11 +90,13 @@
 		{/if}
 		{#if form?.error}<p class="error small">{form.error}</p>{/if}
 	</div>
+	{#if !item.removed_at}
 	<form method="POST" action="?/delete" use:enhance={removed}>
 		<button class="danger" title={item.file_path ? 'Removes it from the index and adds an exclude rule for this path; the file stays in data/files' : undefined}>
 			Remove from library
 		</button>
 	</form>
+	{/if}
 </div>
 
 {#if item.kind === 'image'}

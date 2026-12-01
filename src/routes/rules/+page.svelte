@@ -11,6 +11,16 @@
 	const dirty = $derived(text !== data.rules.text);
 
 	const errors = $derived(form && 'errors' in form ? form.errors : data.rules.errors);
+
+	/** The removed item being restored (re-indexing takes a few seconds). */
+	let restoring = $state<string | null>(null);
+	const restoreForm = (key: string) => () => {
+		restoring = key;
+		return async ({ update }: { update: (o?: { reset?: boolean }) => Promise<void> }) => {
+			await update({ reset: false });
+			restoring = null;
+		};
+	};
 </script>
 
 <h1>Index rules</h1>
@@ -82,7 +92,50 @@
 	{/if}
 </form>
 
+<section class="removed" id="removed">
+	<h2>Removed from library</h2>
+	{#if form?.action === 'restore' && 'restored' in form && form.restored}
+		<p class="card result">
+			Restored <a href="/item/{form.itemId}">{form.restored}</a>.
+		</p>
+	{/if}
+	{#if data.removed.length}
+		<p class="muted small">
+			What "Remove from library" took out. Each file's removal is an exclude rule in the list above;
+			Restore deletes that rule and indexes it again, back on its spaces and in its folder.
+		</p>
+		<ul class="removed-list">
+			{#each data.removed as r (r.key)}
+				<li class="card">
+					<div class="what">
+						<strong>{#if r.id}<a href="/item/{r.id}">{r.title}</a>{:else}{r.title}{/if}</strong>
+						<span class="muted small where">{r.where}</span>
+						<span class="muted small">Removed {r.date}{#if !r.kept}{' · '}comes back as a new item, not on any spaces{/if}</span>
+						{#if form?.action === 'restore' && form.key === r.key && 'error' in form}
+							<span class="error small">{form.error}</span>
+						{/if}
+					</div>
+					<form method="POST" action="?/restore" use:enhance={restoreForm(r.key)}>
+						<input type="hidden" name="key" value={r.key} />
+						<button class="secondary" disabled={restoring !== null}>
+							{restoring === r.key ? 'Restoring…' : 'Restore'}
+						</button>
+					</form>
+				</li>
+			{/each}
+		</ul>
+	{:else}
+		<p class="muted small">Nothing. Things you remove with "Remove from library" show up here, ready to restore.</p>
+	{/if}
+</section>
+
 <style>
+	.removed { margin-top: 2.5rem; }
+	.removed h2 { font-size: 1.1rem; }
+	.removed-list { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 0.6rem; }
+	.removed-list li { display: flex; gap: 1rem; align-items: center; justify-content: space-between; padding: 0.7rem 1rem; }
+	.what { display: flex; flex-direction: column; gap: 0.15rem; min-width: 0; }
+	.where { overflow-wrap: anywhere; }
 	.editor { display: flex; flex-direction: column; gap: 0.75rem; }
 	textarea { font-family: ui-monospace, monospace; font-size: 0.85rem; line-height: 1.45; resize: vertical; }
 	.row { display: flex; gap: 0.5rem; flex-wrap: wrap; }

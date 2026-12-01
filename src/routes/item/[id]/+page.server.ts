@@ -1,6 +1,6 @@
 import { error, fail, redirect } from '@sveltejs/kit';
 import { allFolders, cleanFolder, folderOf } from '#lib/browse.ts';
-import { deleteItem, getItem, listShownItems, setItemFolder } from '#lib/server/db.ts';
+import { getItem, listShownItems, setItemFolder, softRemoveItem } from '#lib/server/db.ts';
 import { indexFile, readItemFile } from '#lib/server/ingest.ts';
 import { locateFile } from '#lib/server/paths.ts';
 import { renderItem } from '#lib/server/render.ts';
@@ -56,15 +56,19 @@ export const actions: Actions = {
 		}
 	},
 	/**
-	 * Removes the item from the index only; its file in data/files is left alone. For files, an
-	 * exact-path exclude rule is added so re-applying the rules doesn't bring it back.
+	 * Removes the item from the library: out of the index and hidden, but kept (with its places on
+	 * spaces and its folder) so it can be restored from the Rules page. Its file in data/files is
+	 * left alone; an exact-path exclude rule keeps re-applying the rules from bringing it back.
 	 */
 	delete: async ({ params }) => {
 		const item = getItem(Number(params.id));
-		if (item?.file_path) {
-			await excludeExactPath(item.file_path, `Removed from library ${new Date().toISOString().slice(0, 10)}`);
+		if (item) {
+			// Mark it removed first: adding the rule re-applies the rules, which would otherwise
+			// delete it outright as newly excluded.
+			softRemoveItem(item.id);
+			if (item.file_path)
+				await excludeExactPath(item.file_path, `Removed from library ${new Date().toISOString().slice(0, 10)}`);
 		}
-		deleteItem(Number(params.id));
 		// The page normally goes back to where you came from instead (see +page.svelte); this is
 		// for when there's nowhere to go back to: the Grid view of the item's folder.
 		const dir = item ? folderOf(item) : '';

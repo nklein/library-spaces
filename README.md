@@ -41,7 +41,10 @@ Open http://localhost:5180.
   - When the rules change, newly excluded items are removed from the index and newly included files
     in `data/files` are indexed. Excluded inbox entries still move to `data/files`, unindexed.
   - The page can check rules before saving: errors by line, what would be removed, and why a given
-    path is included or excluded. "Remove from library" adds an exact-path exclude rule.
+    path is included or excluded. "Remove from library" adds an exact-path exclude rule and
+    takes the item out of the index, but keeps it (with its places on spaces, arrows and folder);
+    the Rules page lists removed items with a Restore button, which deletes the rule and indexes
+    the item again into the same item. Deleting the rule by hand restores it too.
 - **Add** (`/add`): shows inbox activity. Uploads go through `data/inbox/` with the same rules.
   Pasted text is saved as a file in `data/files/notes/` and indexed like any other file. Links are
   fetched and indexed directly (downloaded images go to `data/files/downloads/`).

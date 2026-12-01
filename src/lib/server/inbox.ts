@@ -2,9 +2,9 @@ import { watch, readdirSync, type FSWatcher, type Stats } from 'node:fs';
 import { lstat, mkdir, readdir, readlink, realpath, rename, rm, rmdir, stat, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, extname, join, resolve, sep } from 'node:path';
 import { config } from './config';
-import { db, deleteItem, getItemByPath } from './db';
-import { indexFile, UnsupportedFileError } from './ingest';
-import { paths, within } from './paths';
+import { db, deleteItem, getItem, getItemByPath } from './db';
+import { addItem, indexFile, UnsupportedFileError } from './ingest';
+import { locateFile, paths, within } from './paths';
 import { excludesEntry, explain, onRulesChanged, rules, watchRules } from './rules';
 
 /**
@@ -315,7 +315,8 @@ async function scan() {
  */
 async function removeExcluded() {
 	const r = rules();
-	const items = db.prepare(`SELECT id, file_path FROM items WHERE file_path IS NOT NULL`).all() as {
+	// Items removed from the library are kept on purpose (to be restored); leave them alone.
+	const items = db.prepare(`SELECT id, file_path FROM items WHERE file_path IS NOT NULL AND removed_at IS NULL`).all() as {
 		id: number;
 		file_path: string;
 	}[];
@@ -339,7 +340,10 @@ async function removeExcluded() {
 async function reconcile() {
 	await removeExcluded();
 	for (const rel of await walkFiles(paths.files, '')) {
-		if (getItemByPath(rel)) continue;
+		// Not indexed yet, or removed from the library and now included again (its rule was deleted
+		// by hand): index it. A removed item is re-indexed into the same item, so it's restored.
+		const existing = getItemByPath(rel);
+		if (existing && !existing.removed_at) continue;
 		const abs = within(paths.files, rel);
 		if (await failedBefore(rel, abs)) continue;
 		if ((await ingestOne(rel, abs)) === 'ok' && getItemByPath(rel)) state.reconcile!.added++;
@@ -358,6 +362,34 @@ function scheduleScan(delay = DEBOUNCE_MS) {
 }
 
 /** Re-apply the rules to the whole library (also runs automatically when the rules change). */
+/**
+ * Bring back an item removed from the library: re-index it into the same item, so its places on
+ * spaces and its folder are as they were. (For files, delete its exclude rule first.)
+ */
+export function restoreRemoved(id: number): Promise<{ ok: boolean; message?: string }> {
+	return serialize(async () => {
+		const item = getItem(id);
+		if (!item?.removed_at) return { ok: true }; // already back (re-applying the rules did it)
+		try {
+			if (item.file_path) {
+				const found = await locateFile(item.file_path);
+				if (!found) return { ok: false, message: `data/files/${item.file_path} is missing.` };
+				await indexFile(item.file_path, found.abs);
+			} else {
+				// A link: its text was kept.
+				await addItem(
+					{ kind: item.kind, title: item.title, content: item.content, source: item.source ?? undefined, mime: item.mime ?? undefined },
+					item.id
+				);
+			}
+			record({ path: item.file_path ?? item.title, status: 'ingested', itemId: item.id, message: 'Restored' });
+			return { ok: true };
+		} catch (e) {
+			return { ok: false, message: message(e) };
+		}
+	});
+}
+
 /** Apply the rules now: removals immediately, then newly included files after queued ingestion. */
 export function reconcileNow(): Promise<void> {
 	state.reconcile = { at: new Date().toISOString(), removed: 0, added: 0, running: true };

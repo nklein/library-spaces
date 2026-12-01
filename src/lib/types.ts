@@ -21,6 +21,11 @@ export interface Item {
 	 * have no file) and notes can be shown in any folder. '' is the top level.
 	 */
 	folder: string | null;
+	/**
+	 * Set when removed from the library: it's out of the index and hidden, but kept (with its
+	 * places on spaces and its folder) so it can be restored from the Rules page.
+	 */
+	removed_at: string | null;
 }
 
 /** Whether a file-backed item's file still matches what was indexed. */

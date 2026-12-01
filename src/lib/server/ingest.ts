@@ -118,7 +118,7 @@ export async function addItem(item: NewItem, replaceId?: number): Promise<number
 			db.prepare(`DELETE FROM chunks WHERE item_id = ?`).run(replaceId);
 			db.prepare(
 				`UPDATE items SET kind = ?, title = ?, source = ?, mime = ?, file_path = ?, content = ?,
-				 sha256 = ?, preview = ?, indexed_at = datetime('now') WHERE id = ?`
+				 sha256 = ?, preview = ?, indexed_at = datetime('now'), removed_at = NULL WHERE id = ?`
 			).run(...fields, replaceId);
 			itemId = replaceId;
 		} else {
