@@ -95,4 +95,8 @@ export type SpaceOp =
 	| { op: 'remove'; item_ids: number[] }
 	| { op: 'arrow'; from_item: number; to_item: number; style: ArrowStyle }
 	| { op: 'bend'; id: number; bend_x: number | null; bend_y: number | null }
-	| { op: 'unarrow'; ids: number[] };
+	| { op: 'unarrow'; ids: number[] }
+	| { op: 'rename'; name: string }
+	| { op: 'tags'; tags: string[] }
+	/** Copies the space (cards, arrows, tags, view); returns the copy's id. */
+	| { op: 'duplicate' };

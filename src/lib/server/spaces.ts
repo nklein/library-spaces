@@ -9,7 +9,7 @@ import {
 
 type SpaceRow = Omit<Space, 'tags'>;
 
-const tagsOf = db.prepare(`SELECT tag FROM space_tags WHERE space_id = ? ORDER BY tag`).pluck();
+const tagsOf = db.prepare(`SELECT tag FROM space_tags WHERE space_id = ? ORDER BY tag COLLATE NOCASE`).pluck();
 const withTags = (row: SpaceRow): Space => ({ ...row, tags: tagsOf.all(row.id) as string[] });
 
 export function listSpaces(): Space[] {
@@ -53,6 +53,56 @@ export function spaceArrows(spaceId: number): SpaceArrow[] {
 			`SELECT id, from_item, to_item, style, bend_x, bend_y FROM space_arrows WHERE space_id = ?`
 		)
 		.all(spaceId) as SpaceArrow[];
+}
+
+/** Tidy tags: trimmed, no leading #, no duplicates (ignoring case), at most 50 of 50 chars. */
+export function cleanTags(tags: unknown): string[] {
+	if (!Array.isArray(tags)) throw new Error('Bad tags.');
+	const seen = new Map<string, string>();
+	for (const t of tags) {
+		if (typeof t !== 'string') throw new Error('Bad tags.');
+		const tag = t.trim().replace(/^#+/, '').trim().slice(0, 50);
+		if (tag && !seen.has(tag.toLowerCase())) seen.set(tag.toLowerCase(), tag);
+	}
+	return [...seen.values()].slice(0, 50);
+}
+
+function cleanName(name: unknown): string {
+	const n = typeof name === 'string' ? name.trim().slice(0, 200) : '';
+	if (!n) throw new Error('A space needs a name.');
+	return n;
+}
+
+/** "Home copy", or "Home copy 2" etc. if that name is taken. */
+function copyName(name: string): string {
+	const taken = new Set(db.prepare(`SELECT name FROM spaces`).pluck().all() as string[]);
+	const base = `${name} copy`;
+	for (let n = 1; ; n++) {
+		const candidate = n === 1 ? base : `${base} ${n}`;
+		if (!taken.has(candidate)) return candidate;
+	}
+}
+
+/** A copy of a space: same cards in the same places, arrows, tags and view. */
+export function duplicateSpace(id: number): number {
+	return db.transaction(() => {
+		const src = getSpace(id);
+		if (!src) throw new Error('No such space.');
+		const copy = Number(
+			db
+				.prepare(`INSERT INTO spaces (name, scale, center_x, center_y) VALUES (?, ?, ?, ?)`)
+				.run(copyName(src.name), src.scale, src.center_x, src.center_y).lastInsertRowid
+		);
+		db.prepare(`INSERT INTO space_tags (space_id, tag) SELECT ?, tag FROM space_tags WHERE space_id = ?`).run(copy, id);
+		db.prepare(
+			`INSERT INTO space_cards (space_id, item_id, x, y, z) SELECT ?, item_id, x, y, z FROM space_cards WHERE space_id = ?`
+		).run(copy, id);
+		db.prepare(
+			`INSERT INTO space_arrows (space_id, from_item, to_item, style, bend_x, bend_y)
+			 SELECT ?, from_item, to_item, style, bend_x, bend_y FROM space_arrows WHERE space_id = ?`
+		).run(copy, id);
+		return copy;
+	})();
 }
 
 const finite = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n);
@@ -109,6 +159,20 @@ export function applySpaceOp(spaceId: number, op: SpaceOp): { id?: number } {
 			db.transaction(() => ids(op.ids).forEach((id) => remove.run(id, spaceId)))();
 			return {};
 		}
+		case 'rename':
+			db.prepare(`UPDATE spaces SET name = ? WHERE id = ?`).run(cleanName(op.name), spaceId);
+			return {};
+		case 'tags': {
+			const tags = cleanTags(op.tags);
+			db.transaction(() => {
+				db.prepare(`DELETE FROM space_tags WHERE space_id = ?`).run(spaceId);
+				const add = db.prepare(`INSERT INTO space_tags (space_id, tag) VALUES (?, ?)`);
+				for (const tag of tags) add.run(spaceId, tag);
+			})();
+			return {};
+		}
+		case 'duplicate':
+			return { id: duplicateSpace(spaceId) };
 		default:
 			throw new Error('Unknown change.');
 	}

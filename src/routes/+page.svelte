@@ -35,7 +35,14 @@
 
 {#if data.view === 'spaces'}
 	{#key data.space.id}
-		<SpaceView space={data.space} cards={data.cards} arrows={data.arrows} items={data.items} {switcher} />
+		<SpaceView
+			space={data.space}
+			cards={data.cards}
+			arrows={data.arrows}
+			items={data.items}
+			tagSuggestions={[...new Set(data.spaces.flatMap((s) => s.tags))].sort()}
+			{switcher}
+		/>
 	{/key}
 {:else}
 	<LibraryViews {data} {switcher} />

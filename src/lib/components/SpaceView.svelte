@@ -22,6 +22,7 @@
 	} from '#lib/types.ts';
 	import FolderPicker from './FolderPicker.svelte';
 	import ItemCard from './ItemCard.svelte';
+	import SpaceDetails from './SpaceDetails.svelte';
 
 	/**
 	 * One space: an infinite canvas of cards. World coordinates are canvas pixels at scale 1; the
@@ -33,12 +34,15 @@
 		cards,
 		arrows: initialArrows,
 		items,
+		tagSuggestions = [],
 		switcher
 	}: {
 		space: Space;
 		cards: SpaceCard[];
 		arrows: SpaceArrow[];
 		items: Item[];
+		/** Tags used on other spaces. */
+		tagSuggestions?: string[];
 		switcher?: Snippet;
 	} = $props();
 
@@ -56,12 +60,16 @@
 		return {
 			view: { scale: space.scale, cx: space.center_x, cy: space.center_y },
 			positions: Object.fromEntries(cards.map((c) => [c.item_id, { x: c.x, y: c.y, z: c.z }])),
-			arrows: initialArrows.map((a) => ({ ...a }))
+			arrows: initialArrows.map((a) => ({ ...a })),
+			info: { name: space.name, tags: [...space.tags] }
 		};
 	}
 	const start = initial();
 
 	let tool = $state<Tool>('grab');
+	/** The space's name and tags, as edited in the details dialog. */
+	let info = $state(start.info);
+	let detailsOpen = $state(false);
 	let view = $state(start.view);
 	let positions = $state<Record<number, { x: number; y: number; z: number }>>(start.positions);
 	let heights = $state<Record<number, number>>({});
@@ -329,6 +337,7 @@
 	function onpointerdown(e: PointerEvent) {
 		const target = e.target as Element;
 		if (!target.closest('.arrow-tool')) arrowMenu = false;
+		if (!target.closest('.status-area')) detailsOpen = false;
 		if (e.button !== 0 || tool === 'folder') return;
 		if (target.closest('[data-ui]')) return;
 		const p = local(e);
@@ -514,7 +523,12 @@
 
 	function onkeydown(e: KeyboardEvent) {
 		onShift(e);
-		if ((e.target as Element).closest('input, textarea, select')) return;
+		// Typing in a field or the details dialog isn't a canvas shortcut.
+		if ((e.target as Element).closest('input, textarea, select, [role=dialog]')) return;
+		if (detailsOpen && e.key === 'Escape') {
+			detailsOpen = false;
+			return;
+		}
 		if (tool === 'folder') {
 			if (e.key === 'Escape') setTool('grab');
 			return;
@@ -541,6 +555,30 @@
 		{ id: 'select', label: 'Select: click cards or sweep a rectangle; shift adds to the selection', ready: true },
 		{ id: 'arrow', label: 'Arrows: click one card, then another', ready: true }
 	];
+
+	// --- Space details ---------------------------------------------------------------------------
+
+	function rename(name: string) {
+		info.name = name;
+		void send({ op: 'rename', name });
+	}
+	function setTags(tags: string[]) {
+		info.tags = [...tags].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+		void send({ op: 'tags', tags });
+	}
+	/** Copy this space (saving the current view first, so the copy opens the same way) and go to it. */
+	async function duplicate() {
+		if (viewTimer) {
+			clearTimeout(viewTimer);
+			viewTimer = undefined;
+		}
+		await send({ op: 'view', scale: view.scale, center_x: view.cx, center_y: view.cy });
+		const { id } = await send({ op: 'duplicate' });
+		if (id !== undefined) await goto(`/?space=${id}`);
+	}
+	const summary = $derived(
+		`${placed.length} card${placed.length === 1 ? '' : 's'} · ${arrowShapes.length} arrow${arrowShapes.length === 1 ? '' : 's'}`
+	);
 
 	function straighten(arrow: SpaceArrow) {
 		if (tool !== 'grab') return;
@@ -584,7 +622,7 @@
 	style:background-size="{GRID_SPACING * view.scale}px {GRID_SPACING * view.scale}px"
 	style:background-position="{originX - SNAP * view.scale}px {originY - SNAP * view.scale}px"
 	role="application"
-	aria-label="Space {space.name}"
+	aria-label="Space {info.name}"
 >
 	<div class="world" style:transform="translate({originX}px, {originY}px) scale({view.scale})">
 		{#each stacked as id (id)}
@@ -723,14 +761,39 @@
 
 	<div class="corner" data-ui>
 		{@render switcher?.()}
+		<!-- This space's tags; navigation will let you pick them to find related spaces. -->
+		{#if info.tags.length}
+			<ul class="space-tags" aria-label="Tags">
+				{#each info.tags as tag (tag)}<li class="space-tag">{tag}</li>{/each}
+			</ul>
+		{/if}
 	</div>
 
-	<div class="status" data-ui>
-		<strong>{space.name}</strong>
-		<span class="muted">
-			{placed.length} card{placed.length === 1 ? '' : 's'}{#if status}{' · '}{status}{/if}
-		</span>
-		{#if saveError}<span class="error">{saveError}</span>{/if}
+	<div class="status-area" data-ui>
+		{#if detailsOpen}
+			<SpaceDetails
+				name={info.name}
+				tags={info.tags}
+				suggestions={tagSuggestions}
+				summary={summary}
+				onrename={rename}
+				ontags={setTags}
+				onduplicate={duplicate}
+				onclose={() => (detailsOpen = false)}
+			/>
+		{/if}
+		<button
+			class="status"
+			aria-expanded={detailsOpen}
+			title="Rename, tag or duplicate this space"
+			onclick={() => (detailsOpen = !detailsOpen)}
+		>
+			<strong>{info.name}</strong>
+			<span class="muted">
+				{placed.length} card{placed.length === 1 ? '' : 's'}{#if status}{' · '}{status}{/if}
+			</span>
+			{#if saveError}<span class="error">{saveError}</span>{/if}
+		</button>
 	</div>
 </div>
 
@@ -802,10 +865,24 @@
 	.tool:disabled { opacity: 0.35; cursor: not-allowed; }
 	.tool svg { width: 100%; height: 100%; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 
-	.corner { position: absolute; right: 0.75rem; top: 0.75rem; z-index: 2; cursor: default; }
-	.status {
-		position: absolute; left: 0.75rem; bottom: 0.75rem; display: flex; gap: 0.6rem; align-items: baseline;
-		padding: 0.3rem 0.7rem; font-size: 0.85rem; background: var(--surface); border: 1px solid var(--border);
-		border-radius: 8px; z-index: 2; cursor: default;
+	.corner {
+		position: absolute; right: 0.75rem; top: 0.75rem; z-index: 2; cursor: default;
+		display: flex; flex-direction: column; align-items: flex-end; gap: 0.6rem;
 	}
+	.space-tags { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; align-items: flex-end; gap: 0.3rem; }
+	.space-tag {
+		font-size: 0.8rem; padding: 0.1rem 0.6rem; border-radius: 999px; background: var(--surface);
+		border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border)); box-shadow: 0 1px 3px rgb(0 0 0 / 0.06);
+	}
+	.status-area {
+		position: absolute; left: 0.75rem; bottom: 0.75rem; z-index: 2; display: flex; flex-direction: column;
+		align-items: flex-start; gap: 0.5rem; max-width: calc(100% - 1.5rem);
+	}
+	.status {
+		display: flex; gap: 0.6rem; align-items: baseline; flex-wrap: wrap; text-align: left;
+		padding: 0.3rem 0.7rem; font-size: 0.85rem; color: var(--text); background: var(--surface);
+		border: 1px solid var(--border); border-radius: 8px;
+	}
+	.status:hover, .status[aria-expanded='true'] { border-color: var(--accent); }
+
 </style>
