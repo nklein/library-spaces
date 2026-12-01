@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { enhance } from '$app/forms';
+	import { applyAction, enhance, type SubmitFunction } from '$app/forms';
+	import { afterNavigate } from '$app/navigation';
 	import { folderOf } from '#lib/browse.ts';
 	import type { PageProps } from './$types';
 
@@ -15,6 +16,21 @@
 			.map((name, i, all) => ({ name, dir: all.slice(0, i + 1).join('/') }))
 	);
 	let folderDraft = $derived(folderOf(item));
+
+	/** Whether this page was reached from another page of the app (so Back returns there). */
+	let cameFromApp = $state(false);
+	afterNavigate(({ from }) => {
+		if (from) cameFromApp = true;
+	});
+
+	/**
+	 * After removing the item, go back to the page it was opened from (the browser puts the scroll
+	 * position back, so you land near where it was), rather than to a fixed page.
+	 */
+	const removed: SubmitFunction = () => async ({ result }) => {
+		if (result.type === 'redirect' && cameFromApp) history.back();
+		else await applyAction(result);
+	};
 </script>
 
 <nav class="crumbs small" aria-label="Folder">
@@ -39,7 +55,7 @@
 			{#if item.sha256}· <span title="SHA-256 of the indexed bytes: {item.sha256}">sha256 {item.sha256.slice(0, 12)}…</span>{/if}
 		</p>
 		{#if data.fileStatus === 'changed'}
-			<form method="POST" action="?/reindex" class="notice small">
+			<form method="POST" action="?/reindex" class="notice small" use:enhance>
 				The file has changed since it was indexed.
 				<button class="secondary">Re-index</button>
 			</form>
@@ -69,7 +85,7 @@
 		{/if}
 		{#if form?.error}<p class="error small">{form.error}</p>{/if}
 	</div>
-	<form method="POST" action="?/delete">
+	<form method="POST" action="?/delete" use:enhance={removed}>
 		<button class="danger" title={item.file_path ? 'Removes it from the index and adds an exclude rule for this path; the file stays in data/files' : undefined}>
 			Remove from library
 		</button>

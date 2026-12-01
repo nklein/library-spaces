@@ -1,5 +1,5 @@
 import { error, fail, redirect } from '@sveltejs/kit';
-import { allFolders, cleanFolder } from '#lib/browse.ts';
+import { allFolders, cleanFolder, folderOf } from '#lib/browse.ts';
 import { deleteItem, getItem, listShownItems, setItemFolder } from '#lib/server/db.ts';
 import { indexFile, readItemFile } from '#lib/server/ingest.ts';
 import { locateFile } from '#lib/server/paths.ts';
@@ -65,6 +65,9 @@ export const actions: Actions = {
 			await excludeExactPath(item.file_path, `Removed from library ${new Date().toISOString().slice(0, 10)}`);
 		}
 		deleteItem(Number(params.id));
-		redirect(303, '/');
+		// The page normally goes back to where you came from instead (see +page.svelte); this is
+		// for when there's nowhere to go back to: the Grid view of the item's folder.
+		const dir = item ? folderOf(item) : '';
+		redirect(303, `/?view=grid${dir ? `&dir=${encodeURIComponent(dir)}` : ''}`);
 	}
 };
