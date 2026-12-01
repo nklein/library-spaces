@@ -430,10 +430,17 @@
 					base: e.shiftKey ? [...selected] : []
 				};
 		} else if (tool === 'arrow') {
-			if (cardId === null) {
+			if (arrow && pending === null) {
+				// Arrows can be bent while making them, without switching to grab.
+				select([], false);
+				selectedArrows.add(arrow.id);
+				const g = arrowGeometry(arrow, rectOf(arrow.from_item), rectOf(arrow.to_item));
+				drag = { kind: 'bend', sx: p.x, sy: p.y, arrow, from: g.control, moved: false };
+			} else if (cardId === null) {
 				// Empty canvas: drag to pan; a click cancels a half-made arrow.
 				drag = { kind: 'pan', sx: p.x, sy: p.y, from: { ...view }, moved: false };
 			} else if (pending === null) {
+				selectedArrows.clear();
 				pending = cardId;
 				hover = toWorld(p.x, p.y);
 			} else if (pending === cardId) {
@@ -513,7 +520,9 @@
 		} else if (drag.moved) {
 			if (drag.kind !== 'sweep') saveViewSoon();
 		} else if (drag.kind === 'pan' && tool === 'arrow') {
-			pending = null; // a click on empty canvas cancels a half-made arrow
+			// A click on empty canvas cancels a half-made arrow and lets go of a bent one.
+			pending = null;
+			selectedArrows.clear();
 		} else if (drag.kind === 'pan' || drag.kind === 'sweep') {
 			// A click on empty canvas: clear the selection (shift-click keeps it).
 			select(drag.kind === 'sweep' ? drag.base : [], false);
@@ -899,7 +908,7 @@
 	);
 
 	/**
-	 * Double-click a card to open it, or an arrow (in grab mode) to straighten it. Handled here
+	 * Double-click a card to open it, or an arrow (in grab or arrow mode) to straighten it. Handled here
 	 * rather than on the card: grabbing captures the pointer on the canvas, so the browser sends
 	 * the double-click to the canvas, not to what's under the pointer.
 	 */
@@ -915,16 +924,12 @@
 	}
 
 	function straighten(arrow: SpaceArrow) {
-		if (tool !== 'grab') return;
+		if (tool !== 'grab' && tool !== 'arrow') return;
 		setBend(arrow, null);
 		saveBend(arrow);
 	}
 
 	const status = $derived.by(() => {
-		if (tool === 'arrow')
-			return pending === null
-				? `Click the first card for a new ${ARROW_LABELS[arrowStyle].toLowerCase()}`
-				: 'Now click the card it goes to — Escape cancels';
 		const parts = [];
 		if (selected.size) parts.push(`${selected.size} card${selected.size === 1 ? '' : 's'}`);
 		if (selectedArrows.size) parts.push(`${selectedArrows.size} arrow${selectedArrows.size === 1 ? '' : 's'}`);
@@ -946,6 +951,7 @@
 	class="canvas tool-{tool}"
 	class:dragging={drag?.moved}
 	class:panning={drag?.kind === 'pan'}
+	class:making={tool === 'arrow' && pending !== null}
 	bind:this={canvas}
 	bind:clientWidth={width}
 	bind:clientHeight={height}
@@ -1048,7 +1054,7 @@
 						marker-end={headAtEnd(arrow.style) ? head : undefined}
 						marker-start={headAtStart(arrow.style) ? head : undefined}
 					/>
-					{#if sel && tool === 'grab'}
+					{#if sel && (tool === 'grab' || tool === 'arrow')}
 						<circle class="handle" cx={g.handle.x} cy={g.handle.y} r={6 / view.scale} stroke-width={2 / view.scale}>
 							<title>Drag to bend; double-click to straighten</title>
 						</circle>
@@ -1253,7 +1259,8 @@
 
 	.arrows { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
 	.arrow .hit { fill: none; stroke: transparent; pointer-events: stroke; cursor: pointer; }
-	.tool-arrow .arrow .hit { pointer-events: none; }
+	/* While an arrow is half-made, clicks are for picking its card, not for the arrows nearby. */
+	.tool-arrow.making .arrow .hit, .tool-arrow.making .handle { pointer-events: none; }
 	.arrow .line { fill: none; stroke: var(--muted); stroke-width: 2; }
 	.arrow.sel .line { stroke: var(--accent); }
 	.head { fill: var(--muted); }
