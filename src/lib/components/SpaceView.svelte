@@ -686,8 +686,10 @@
 		hover = null;
 		detailsOpen = false;
 		drag = null;
-		// Update the address (so a reload comes back here) without reloading the page.
+		// Update the address (so a reload comes back here) without reloading the page, and tell the
+		// server, so the Library link and the Spaces view come back to this space.
 		void goto(`/?space=${id}`, { shallow: true, replace: true });
+		void send({ op: 'visited' }, id);
 	}
 
 	function dialDown(e: PointerEvent) {

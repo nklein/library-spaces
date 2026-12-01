@@ -14,7 +14,7 @@
 
 	/** Switching between Grid, List and By type keeps the type filter and folder. */
 	function viewHref(view: string) {
-		if (view === 'spaces') return '/';
+		if (view === 'spaces') return '/?view=spaces'; // the space last viewed
 		const p = new URLSearchParams({ view });
 		if (data.view !== 'spaces') {
 			if (data.kind) p.set('kind', data.kind);

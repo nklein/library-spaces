@@ -116,4 +116,6 @@ export type SpaceOp =
 	| { op: 'rename'; name: string }
 	| { op: 'tags'; tags: string[] }
 	/** Copies the space (cards, arrows, tags, view); returns the copy's id. */
-	| { op: 'duplicate' };
+	| { op: 'duplicate' }
+	/** This space was opened (with the dial, which doesn't reload the page): remember it. */
+	| { op: 'visited' };

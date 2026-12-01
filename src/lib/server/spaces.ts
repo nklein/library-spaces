@@ -1,4 +1,4 @@
-import { db } from './db';
+import { db, getMeta, setMeta } from './db';
 import {
 	ARROW_STYLES,
 	type Space,
@@ -36,10 +36,23 @@ export function createSpace(name: string, tags: string[] = []): Space {
 	return getSpace(id)!;
 }
 
-/** The first space, creating one if there are none yet. */
+/** The space last viewed, else the first one (creating one if there are none yet). */
 export function defaultSpace(): Space {
-	return listSpaces()[0] ?? createSpace('Home');
+	const last = Number(getMeta('last_space'));
+	return (last && getSpace(last)) || listSpaces()[0] || createSpace('Home');
 }
+
+/**
+ * Remember the Library page last viewed (its query string, e.g. "space=3" or
+ * "view=grid&dir=shortwave"), so the Library link comes back to it, and the space if it's one.
+ */
+export function rememberLibraryPage(query: string, spaceId?: number) {
+	setMeta('last_library', query);
+	if (spaceId !== undefined) setMeta('last_space', String(spaceId));
+}
+
+/** The Library page last viewed, as a query string, if any. */
+export const lastLibraryPage = () => getMeta('last_library');
 
 export function spaceCards(spaceId: number): SpaceCard[] {
 	return db
@@ -173,6 +186,9 @@ export function applySpaceOp(spaceId: number, op: SpaceOp): { id?: number } {
 		}
 		case 'duplicate':
 			return { id: duplicateSpace(spaceId) };
+		case 'visited':
+			rememberLibraryPage(`space=${spaceId}`, spaceId);
+			return {};
 		default:
 			throw new Error('Unknown change.');
 	}
