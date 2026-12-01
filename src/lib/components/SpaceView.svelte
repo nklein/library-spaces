@@ -97,6 +97,8 @@
 	let arrows = $state<SpaceArrow[]>(store[start.current].arrows);
 	/** Selected arrows (arrow ids). */
 	const selectedArrows = new SvelteSet<number>();
+	/** Selected tags, lowercased. With selected cards, they limit the dial to spaces having them all. */
+	const selectedTags = new SvelteSet<string>();
 	/** Style for new arrows, chosen from the arrow tool's menu. */
 	let arrowStyle = $state<ArrowStyle>('arrow');
 	let arrowMenu = $state(false);
@@ -321,8 +323,22 @@
 		if (!append) {
 			selected.clear();
 			selectedArrows.clear();
+			selectedTags.clear();
 		}
 		for (const id of ids) selected.add(id);
+	}
+
+	/** Click a tag: select just it; shift-click adds it to (or drops it from) the selection. */
+	function clickTag(tag: string, e: MouseEvent) {
+		const key = tag.toLowerCase();
+		if (e.shiftKey) {
+			if (selectedTags.has(key)) selectedTags.delete(key);
+			else selectedTags.add(key);
+		} else {
+			const only = selectedTags.size === 1 && selectedTags.has(key) && !selected.size && !selectedArrows.size;
+			select([], false);
+			if (!only) selectedTags.add(key); // clicking the only selected thing again deselects it
+		}
 	}
 
 	function setTool(t: Tool) {
@@ -365,6 +381,10 @@
 		if (!target.closest('.status-area')) detailsOpen = false;
 		if (e.button !== 0 || tool === 'folder' || nav) return; // no editing mid-move between spaces
 		if (target.closest('[data-ui]')) return;
+		// Canvas clicks don't move focus by themselves (drags prevent it), so a tag or tool button
+		// clicked earlier would keep it, and show a focus ring once a key like Shift is pressed.
+		const focused = document.activeElement;
+		if (focused instanceof HTMLElement && focused !== document.body && !focused.closest('input, textarea, select')) focused.blur();
 		const p = local(e);
 		const cardEl = target.closest<HTMLElement>('[data-card]');
 		const cardId = cardEl ? Number(cardEl.dataset.card) : null;
@@ -605,11 +625,22 @@
 
 	// --- Moving between spaces -----------------------------------------------------------------------
 
-	/** Spaces in the navigator's circular list. */
-	const order = $derived(
+	const allSpaces = $derived(
 		Object.keys(store)
 			.map(Number)
 			.sort((a, b) => a - b)
+	);
+	/** Does space `st` have every selected card and tag? */
+	const hasSelection = (st: SpaceState) =>
+		[...selected].every((id) => id in st.positions) &&
+		[...selectedTags].every((t) => st.info.tags.some((x) => x.toLowerCase() === t));
+	const filtering = $derived(selected.size > 0 || selectedTags.size > 0);
+	/**
+	 * Spaces in the navigator's circular list: all of them, or with a selection, those that have
+	 * everything selected (the open space always stays in).
+	 */
+	const order = $derived(
+		filtering ? allSpaces.filter((id) => id === current || hasSelection(store[id])) : allSpaces
 	);
 	const index = $derived(order.indexOf(current));
 	const mod = (n: number, m: number) => ((n % m) + m) % m;
@@ -800,7 +831,9 @@
 			const r = screenOf(st, id);
 			return { x: r.x, y: r.y, w: CARD_WIDTH * r.k, h: (heights[id] ?? DEFAULT_HEIGHT) * r.k };
 		};
-		type Drawn = { key: string; d: string; style: ArrowStyle; reversed: boolean; opacity: number; k: number };
+		type Drawn = { key: string; d: string; style: ArrowStyle; reversed: boolean; opacity: number; k: number; sel?: boolean };
+		// Selected arrows belong to the space being left (A); they stay highlighted while they go.
+		const sel = (x: SpaceArrow) => A === current && selectedArrows.has(x.id);
 		const drawn: Drawn[] = [];
 		for (const [x, y] of pairs) {
 			const rf = rect.get(x.from_item)!;
@@ -812,10 +845,10 @@
 			const bend = bendFor(control, rf, rt);
 			const g = arrowGeometry({ ...x, bend_x: bend.x, bend_y: bend.y }, rf, rt, 6 * k);
 			const reversed = y.from_item !== x.from_item;
-			if (x.style === y.style && !reversed) drawn.push({ key: `p${x.id}`, d: g.d, style: x.style, reversed: false, opacity: 1, k });
+			if (x.style === y.style && !reversed) drawn.push({ key: `p${x.id}`, d: g.d, style: x.style, reversed: false, opacity: 1, k, sel: sel(x) });
 			else {
-				drawn.push({ key: `p${x.id}a`, d: g.d, style: x.style, reversed: false, opacity: fadeOut, k });
-				drawn.push({ key: `p${x.id}b`, d: g.d, style: y.style, reversed, opacity: fadeIn, k });
+				drawn.push({ key: `p${x.id}a`, d: g.d, style: x.style, reversed: false, opacity: fadeOut, k, sel: sel(x) });
+				drawn.push({ key: `p${x.id}b`, d: g.d, style: y.style, reversed, opacity: fadeIn, k, sel: sel(x) });
 			}
 		}
 		const lone = (x: SpaceArrow, st: SpaceState, opacity: number, tag: string) => {
@@ -823,7 +856,7 @@
 			const rt = rect.get(x.to_item)!;
 			const k = (rf.k + rt.k) / 2;
 			const g = arrowGeometry(scaled(x, st.view.scale), rf, rt, 6 * k);
-			drawn.push({ key: `${tag}${x.id}`, d: g.d, style: x.style, reversed: false, opacity, k });
+			drawn.push({ key: `${tag}${x.id}`, d: g.d, style: x.style, reversed: false, opacity, k, sel: st === a && sel(x) });
 		};
 		for (const x of listA) if (!matchedA.has(x)) lone(x, a, fadeOut, 'a');
 		for (const y of unmatchedB) lone(y, b, fadeIn, 'b');
@@ -877,9 +910,9 @@
 		const parts = [];
 		if (selected.size) parts.push(`${selected.size} card${selected.size === 1 ? '' : 's'}`);
 		if (selectedArrows.size) parts.push(`${selectedArrows.size} arrow${selectedArrows.size === 1 ? '' : 's'}`);
+		if (selectedTags.size) parts.push(`${selectedTags.size} tag${selectedTags.size === 1 ? '' : 's'}`);
 		if (!parts.length) return '';
-		const what = selected.size + selectedArrows.size === 1 ? 'it' : 'them';
-		return `${parts.join(' and ')} selected — Delete or ⌘X takes ${what} off this space`;
+		return `${parts.join(', ')} selected`;
 	});
 </script>
 
@@ -913,6 +946,7 @@
 			{#each blend.cards as c (c.id)}
 				<div
 					class="placed"
+					class:selected={selected.has(c.id)}
 					style:transform="translate({c.x}px, {c.y}px) scale({c.k})"
 					style:opacity={c.opacity}
 					style:width="{CARD_WIDTH}px"
@@ -923,21 +957,24 @@
 			{/each}
 			<svg class="arrows" width="1" height="1">
 				<defs>
-					<marker id="head-blend" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
-						<path d="M0,0 L10,5 L0,10 z" class="head" />
-					</marker>
+					{#each ['head', 'head-sel'] as m (m)}
+						<marker id="{m}-blend" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+							<path d="M0,0 L10,5 L0,10 z" class={m} />
+						</marker>
+					{/each}
 				</defs>
 				{#each blend.arrows as a (a.key)}
 					{@const end = a.reversed ? headAtStart(a.style) : headAtEnd(a.style)}
 					{@const begin = a.reversed ? headAtEnd(a.style) : headAtStart(a.style)}
-					<g class="arrow" opacity={a.opacity}>
+					{@const head = a.sel ? 'url(#head-sel-blend)' : 'url(#head-blend)'}
+					<g class="arrow" class:sel={a.sel} opacity={a.opacity}>
 						<path
 							class="line"
 							d={a.d}
 							stroke-width={2 * a.k}
 							stroke-dasharray={isDashed(a.style) ? `${8 * a.k} ${6 * a.k}` : undefined}
-							marker-end={end ? 'url(#head-blend)' : undefined}
-							marker-start={begin ? 'url(#head-blend)' : undefined}
+							marker-end={end ? head : undefined}
+							marker-start={begin ? head : undefined}
 						/>
 					</g>
 				{/each}
@@ -1085,7 +1122,15 @@
 		<!-- This space's tags (blending while moving between spaces). -->
 		<ul class="space-tags" aria-label="Tags" style:height="{tagListHeight}px">
 			{#each tagRows as t (t.tag.toLowerCase())}
-				<li class="space-tag" style:transform="translateY({t.y}px)" style:opacity={t.opacity}>{t.tag}</li>
+				<li class="space-tag-row" style:transform="translateY({t.y}px)" style:opacity={t.opacity}>
+					<button
+						class="space-tag"
+						aria-pressed={selectedTags.has(t.tag.toLowerCase())}
+						disabled={!!nav}
+						title="Select this tag (shift-click to add it): the dial then shows only spaces with everything selected"
+						onclick={(e) => clickTag(t.tag, e)}>{t.tag}</button
+					>
+				</li>
 			{/each}
 		</ul>
 	</div>
@@ -1094,6 +1139,7 @@
 	<div
 		class="dial"
 		class:active={nav?.dragging}
+		class:single={order.length < 2}
 		data-ui
 		bind:clientHeight={dialHeight}
 		onpointerdown={dialDown}
@@ -1108,10 +1154,16 @@
 		aria-valuemin={1}
 		aria-valuemax={order.length}
 		aria-valuenow={index + 1}
-		aria-valuetext={info.name}
+		aria-valuetext="{info.name} ({order.length} space{order.length === 1 ? '' : 's'}{filtering ? ' with the selection' : ''})"
 		title="Drag down for the next space, up for the previous"
 	>
-		<span class="dial-count">{index + 1}<span class="muted">/{order.length}</span></span>
+		<span
+			class="dial-count"
+			class:filtered={filtering}
+			title={filtering
+				? `${order.length} of ${allSpaces.length} spaces have everything selected`
+				: `${order.length} space${order.length === 1 ? '' : 's'}`}>{order.length}</span
+		>
 		<div
 			class="ridges"
 			style:background-position-y="{(nav ? nav.pos : index) * STEP * dialHeight}px"
@@ -1233,11 +1285,15 @@
 		display: flex; flex-direction: column; align-items: flex-end; gap: 0.6rem;
 	}
 	.space-tags { list-style: none; margin: 0; padding: 0; position: relative; width: 100%; }
+	.space-tag-row { position: absolute; right: 0; top: 0; }
 	.space-tag {
-		position: absolute; right: 0; top: 0; white-space: nowrap;
+		white-space: nowrap; color: var(--text); cursor: pointer; font: inherit; line-height: 1.5;
 		font-size: 0.8rem; padding: 0.1rem 0.6rem; border-radius: 999px; background: var(--surface);
 		border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border)); box-shadow: 0 1px 3px rgb(0 0 0 / 0.06);
 	}
+	.space-tag:hover { border-color: var(--accent); }
+	.space-tag[aria-pressed='true'] { background: var(--accent); border-color: var(--accent); color: var(--bg); }
+	.space-tag:disabled { opacity: 1; cursor: default; }
 	.blend { position: absolute; inset: 0; pointer-events: none; }
 	.blend .placed { left: 0; top: 0; transform-origin: 0 0; }
 
@@ -1252,6 +1308,9 @@
 		background-image: repeating-linear-gradient(to bottom, var(--card-border) 0 1px, transparent 1px 10px);
 		border-radius: 4px;
 	}
+	.dial.single { cursor: default; }
+	.dial.single .ridges { opacity: 0.4; }
+	.dial-count.filtered { color: var(--accent); font-weight: 700; }
 	.dial-count {
 		position: absolute; top: 0.5rem; left: 0; right: 0; text-align: center; font-size: 0.72rem;
 		font-variant-numeric: tabular-nums; line-height: 1.1;
