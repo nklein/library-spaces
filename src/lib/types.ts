@@ -16,6 +16,11 @@ export interface Item {
 	indexed_at: string | null;
 	/** The first ~400 characters of the indexed text. */
 	preview: string | null;
+	/**
+	 * Where the item appears in the library's folders, if not where its file is: links (which
+	 * have no file) and notes can be shown in any folder. '' is the top level.
+	 */
+	folder: string | null;
 }
 
 /** Whether a file-backed item's file still matches what was indexed. */

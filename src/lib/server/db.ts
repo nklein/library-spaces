@@ -3,7 +3,7 @@ import * as sqliteVec from 'sqlite-vec';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { config } from './config';
-import { paths } from './paths';
+import { locateFileSync, paths } from './paths';
 import type { Item, ItemKind } from '#lib/types.ts';
 
 for (const dir of [paths.inbox, paths.files, paths.failures]) mkdirSync(dir, { recursive: true });
@@ -77,6 +77,8 @@ if (!itemColumns.has('sha256')) db.exec(`ALTER TABLE items ADD COLUMN sha256 TEX
 if (!itemColumns.has('indexed_at')) db.exec(`ALTER TABLE items ADD COLUMN indexed_at TEXT`);
 // The first ~400 characters of the indexed text, for cards and lists.
 if (!itemColumns.has('preview')) db.exec(`ALTER TABLE items ADD COLUMN preview TEXT`);
+// Virtual folder (see Item.folder in types.ts).
+if (!itemColumns.has('folder')) db.exec(`ALTER TABLE items ADD COLUMN folder TEXT`);
 const chunkColumns = new Set(
 	(db.prepare(`PRAGMA table_info(chunks)`).all() as { name: string }[]).map((c) => c.name)
 );
@@ -166,10 +168,31 @@ export function hasVectorTable() {
 
 export function listItems(kind?: ItemKind): Item[] {
 	// `content` here is only the preview; getItem has the stored text, if any.
-	const sql = `SELECT id, kind, title, source, mime, file_path,
+	const sql = `SELECT id, kind, title, source, mime, file_path, folder,
 		coalesce(preview, substr(content, 1, 400)) AS content, tags, created_at
 		FROM items ${kind ? 'WHERE kind = ?' : ''} ORDER BY created_at DESC, id DESC`;
 	return (kind ? db.prepare(sql).all(kind) : db.prepare(sql).all()) as Item[];
+}
+
+/**
+ * Items as the library shows them: those whose files can't be found right now (say a linked
+ * folder was removed) are left out, but stay in the index and on their spaces, so they come back
+ * as they were if the files do.
+ */
+export function listShownItems(kind?: ItemKind): Item[] {
+	return listItems(kind).filter((i) => !i.file_path || locateFileSync(i.file_path) !== null);
+}
+
+/** Items per kind, among those given. */
+export function countKinds(items: Item[]): Record<string, number> {
+	const counts: Record<string, number> = {};
+	for (const i of items) counts[i.kind] = (counts[i.kind] ?? 0) + 1;
+	return counts;
+}
+
+/** Show an item in a (virtual) folder; null puts it back where its file is. */
+export function setItemFolder(id: number, folder: string | null) {
+	db.prepare(`UPDATE items SET folder = ? WHERE id = ?`).run(folder, id);
 }
 
 export function getItem(id: number): Item | undefined {

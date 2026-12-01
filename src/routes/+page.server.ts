@@ -1,5 +1,5 @@
 import { browse, folderOf, inside, type Folder } from '#lib/browse.ts';
-import { kindCounts, listItems } from '#lib/server/db.ts';
+import { countKinds, listShownItems } from '#lib/server/db.ts';
 import { defaultSpace, getSpace, listSpaces, spaceArrows, spaceCards } from '#lib/server/spaces.ts';
 import { KINDS, type ItemKind, type SpaceData } from '#lib/types.ts';
 import { error } from '@sveltejs/kit';
@@ -12,7 +12,9 @@ export const load: PageServerLoad = ({ url }) => {
 	const v = url.searchParams.get('view');
 	// 'folders' was a separate view before every view browsed by folder.
 	const view: View = (VIEWS as readonly string[]).includes(v ?? '') ? (v as View) : 'spaces';
-	const counts = kindCounts();
+	// Items whose files can't be found right now aren't shown or counted (see listShownItems).
+	const shown = listShownItems();
+	const counts = countKinds(shown);
 
 	if (view === 'spaces') {
 		const id = url.searchParams.get('space');
@@ -29,7 +31,7 @@ export const load: PageServerLoad = ({ url }) => {
 			fullBleed: true, // the layout lets the canvas fill the window below the header
 			space,
 			spaces,
-			items: listItems(),
+			items: shown,
 			counts
 		};
 	}
@@ -38,7 +40,7 @@ export const load: PageServerLoad = ({ url }) => {
 	const kind = (KINDS as readonly string[]).includes(k ?? '') ? (k as ItemKind) : undefined;
 	const dir = (url.searchParams.get('dir') ?? '').replace(/^\/+|\/+$/g, '');
 	const flat = url.searchParams.get('flat') === '1';
-	const all = listItems(kind);
+	const all = kind ? shown.filter((i) => i.kind === kind) : shown;
 	if (flat) {
 		// Everything at or below the current folder, newest first, without folder cards.
 		const items = all.filter((i) => inside(folderOf(i), dir));

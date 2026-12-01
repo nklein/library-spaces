@@ -67,6 +67,10 @@
 	{/if}
 </section>
 
+<datalist id="folder-suggestions">
+	{#each data.folders as f (f)}<option value={f}></option>{/each}
+</datalist>
+
 <div class="forms">
 	<form class="card" method="POST" action="?/files" enctype="multipart/form-data" use:enhance={track('files')}>
 		<h2>Upload files</h2>
@@ -87,17 +91,24 @@
 		{/if}
 	</form>
 
-	<form class="card" method="POST" action="?/link" use:enhance={track('link')}>
+	<form id="link" class="card" method="POST" action="?/link" use:enhance={track('link')}>
 		<h2>Link</h2>
-		<p class="muted small">The page is fetched and its text indexed. Image URLs are described.</p>
+		<p class="muted small">
+			The page is fetched and its text indexed. Image URLs are described. Links can be shown in any
+			folder.
+		</p>
 		<input name="url" type="url" placeholder="https://…" required />
+		<input name="folder" value={data.folder} list="folder-suggestions" placeholder="Show in folder (blank: top level)" aria-label="Show in folder" />
 		<button disabled={!!busy}>{busy === 'link' ? 'Fetching…' : 'Add link'}</button>
 		{#if form?.form === 'link' && 'error' in form && form.error}<pre class="error">{form.error}</pre>{/if}
 	</form>
 
-	<form class="card wide" method="POST" action="?/text" use:enhance={track('text')}>
+	<form id="paste" class="card wide" method="POST" action="?/text" use:enhance={track('text')}>
 		<h2>Paste</h2>
-		<p class="muted small">Saved as a file in <code>data/files/notes/</code>, then indexed.</p>
+		<p class="muted small">
+			Saved as a file in <code>data/files/notes/</code>, then indexed. It can be shown in any folder;
+			the file stays put.
+		</p>
 		<div class="row">
 			<input name="name" placeholder="File name, e.g. idea.md or snippet.py" aria-label="File name" />
 			<select name="type" aria-label="Type, if the file name has no extension">
@@ -107,6 +118,7 @@
 				<option value="code">Code</option>
 			</select>
 		</div>
+		<input name="folder" value={data.folder} list="folder-suggestions" placeholder="Show in folder (blank: notes)" aria-label="Show in folder" />
 		<textarea name="content" rows="8" placeholder="Paste a note, a formula, a snippet…" required></textarea>
 		<button disabled={!!busy}>{busy === 'text' ? 'Indexing…' : 'Save'}</button>
 		{#if form?.form === 'text' && 'error' in form && form.error}<pre class="error">{form.error}</pre>{/if}

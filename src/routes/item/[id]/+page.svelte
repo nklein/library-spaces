@@ -1,17 +1,20 @@
 <script lang="ts">
+	import { enhance } from '$app/forms';
+	import { folderOf } from '#lib/browse.ts';
 	import type { PageProps } from './$types';
 
 	let { data, form }: PageProps = $props();
 	const item = $derived(data.item);
 	let tab = $state<'rendered' | 'source'>('rendered');
 
-	/** Folder breadcrumbs for a file path like "foo/bar/baz.md": foo › bar. */
+	/** Breadcrumbs for the folder the item appears in, like foo › bar. */
 	const crumbs = $derived(
-		(item.file_path?.split('/').slice(0, -1) ?? []).map((name, i, all) => ({
-			name,
-			dir: all.slice(0, i + 1).join('/')
-		}))
+		folderOf(item)
+			.split('/')
+			.filter(Boolean)
+			.map((name, i, all) => ({ name, dir: all.slice(0, i + 1).join('/') }))
 	);
+	let folderDraft = $derived(folderOf(item));
 </script>
 
 <nav class="crumbs small" aria-label="Folder">
@@ -42,6 +45,27 @@
 			</form>
 		{:else if data.fileStatus === 'missing'}
 			<p class="notice small error">The file is no longer at <code>{data.file?.location}</code>.</p>
+		{/if}
+		{#if data.movable}
+			<form
+				method="POST"
+				action="?/folder"
+				class="move small"
+				use:enhance={() => async ({ update }) => update({ reset: false })}
+			>
+				<label for="item-folder">Shown in folder</label>
+				<input
+					id="item-folder"
+					name="folder"
+					bind:value={folderDraft}
+					list="item-folder-suggestions"
+					placeholder={item.file_path ? 'notes (where the file is)' : 'top level'}
+				/>
+				<datalist id="item-folder-suggestions">
+					{#each data.folders as f (f)}<option value={f}></option>{/each}
+				</datalist>
+				<button class="secondary" disabled={folderDraft === folderOf(item)}>Move</button>
+			</form>
 		{/if}
 		{#if form?.error}<p class="error small">{form.error}</p>{/if}
 	</div>
@@ -84,6 +108,9 @@
 	.head { display: flex; justify-content: space-between; gap: 1rem; align-items: flex-start; margin-bottom: 1rem; }
 	.head > div { min-width: 0; overflow-wrap: anywhere; }
 	.crumbs { display: flex; gap: 0.4rem; flex-wrap: wrap; margin-bottom: 0.5rem; }
+	.move { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; margin: 0.5rem 0; }
+	.move input { width: auto; flex: 0 1 18rem; padding: 0.3rem 0.5rem; }
+	.move button { padding: 0.3rem 0.7rem; }
 	.notice { display: flex; gap: 0.75rem; align-items: center; flex-wrap: wrap; margin: 0.5rem 0; }
 	code { font-size: 0.85em; }
 	h1 { margin: 0.4rem 0; }

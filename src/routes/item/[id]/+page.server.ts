@@ -1,5 +1,6 @@
 import { error, fail, redirect } from '@sveltejs/kit';
-import { deleteItem, getItem } from '#lib/server/db.ts';
+import { allFolders, cleanFolder } from '#lib/browse.ts';
+import { deleteItem, getItem, listShownItems, setItemFolder } from '#lib/server/db.ts';
 import { indexFile, readItemFile } from '#lib/server/ingest.ts';
 import { locateFile } from '#lib/server/paths.ts';
 import { renderItem } from '#lib/server/render.ts';
@@ -22,10 +23,27 @@ export const load: PageServerLoad = async ({ params }) => {
 		// Text files are shown as they are now; images keep their indexed description.
 		if (item.kind !== 'image') item.content = read?.text ?? '';
 	}
-	return { item, rendered: await renderItem(item), fileStatus: file?.status ?? null, file };
+	// Links and notes can be shown in any folder (their files, if any, stay where they are).
+	const movable = !item.file_path || item.file_path.startsWith('notes/');
+	return {
+		item,
+		rendered: await renderItem(item),
+		fileStatus: file?.status ?? null,
+		file,
+		movable,
+		folders: movable ? allFolders(listShownItems()) : []
+	};
 };
 
 export const actions: Actions = {
+	/** Show a link or note in another folder; blank puts it back in its default place. */
+	folder: async ({ params, request }) => {
+		const item = getItem(Number(params.id));
+		if (!item) return fail(404, { error: 'Not found.' });
+		if (item.file_path && !item.file_path.startsWith('notes/'))
+			return fail(400, { error: 'Files appear where they are in data/files.' });
+		setItemFolder(item.id, cleanFolder(String((await request.formData()).get('folder') ?? '')) || null);
+	},
 	reindex: async ({ params }) => {
 		const item = getItem(Number(params.id));
 		if (!item?.file_path) return fail(400, { error: 'This item has no file.' });

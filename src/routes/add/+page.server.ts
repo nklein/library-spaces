@@ -1,5 +1,7 @@
 import { fail, redirect } from '@sveltejs/kit';
 import { extname } from 'node:path';
+import { allFolders, cleanFolder } from '#lib/browse.ts';
+import { listShownItems, setItemFolder } from '#lib/server/db.ts';
 import { ingestLink } from '#lib/server/ingest.ts';
 import { inboxStatus, ingestNote, ingestUpload, type InboxEvent } from '#lib/server/inbox.ts';
 import type { Actions, PageServerLoad } from './$types';
@@ -8,7 +10,18 @@ function message(e: unknown) {
 	return e instanceof Error ? e.message : String(e);
 }
 
-export const load: PageServerLoad = () => ({ inbox: inboxStatus() });
+export const load: PageServerLoad = ({ url }) => ({
+	inbox: inboxStatus(),
+	/** Folders to suggest for links and notes. */
+	folders: allFolders(listShownItems()),
+	/** Arriving from a folder's "+ Link here" / "+ Note here" fills in that folder. */
+	folder: cleanFolder(url.searchParams.get('folder') ?? '')
+});
+
+/** The virtual folder typed on a form; blank means the default place. */
+function folderField(form: FormData): string | null {
+	return cleanFolder(String(form.get('folder') ?? '')) || null;
+}
 
 export const actions: Actions = {
 	/** Uploads go through data/inbox, so they follow exactly the same rules as dropped files. */
@@ -31,7 +44,8 @@ export const actions: Actions = {
 	},
 
 	link: async ({ request }) => {
-		const url = String((await request.formData()).get('url') ?? '').trim();
+		const form = await request.formData();
+		const url = String(form.get('url') ?? '').trim();
 		if (!/^https?:\/\//i.test(url)) return fail(400, { form: 'link', error: 'Enter an http(s) URL.' });
 		let id: number;
 		try {
@@ -39,6 +53,7 @@ export const actions: Actions = {
 		} catch (e) {
 			return fail(500, { form: 'link', error: message(e) });
 		}
+		setItemFolder(id, folderField(form));
 		redirect(303, `/item/${id}`);
 	},
 
@@ -60,7 +75,10 @@ export const actions: Actions = {
 		} catch (e) {
 			return fail(500, { form: 'text', error: message(e) });
 		}
-		if (result.itemId) redirect(303, `/item/${result.itemId}`);
+		if (result.itemId) {
+			setItemFolder(result.itemId, folderField(form));
+			redirect(303, `/item/${result.itemId}`);
+		}
 		return fail(500, {
 			form: 'text',
 			error: `Saved as data/files/${result.path} but not indexed: ${result.status}${result.message ? ` (${result.message})` : ''}.`

@@ -53,6 +53,11 @@ Open http://localhost:5180.
   is stored: fetched link pages and image descriptions (written by `CHAT_MODEL`).
 - **Library** (`/`): grid, list and by-type views, filterable by type. All of them browse by
   folder; the Folders switch turns that off to show everything at and below the current folder.
+  Links and notes can be *shown* in any folder (a virtual folder kept in the database; a note's
+  file stays in `data/files/notes/`): set it on the Add forms, with "+ Link here" / "+ Note here"
+  in a folder, or "Shown in folder" on the item page. Folders exist as long as something appears
+  in them. Items whose files can't be found (say a linked folder was removed) are hidden and not
+  counted, but stay indexed and on their spaces, and come back when the files do.
 - **Item** (`/item/:id`): folder breadcrumbs and per-type rendering of the file as it is now. Code via Shiki, LaTeX display
   math via KaTeX (plus highlighted source), Markdown via marked, images inline. "Remove from
   library" removes the item from the index and adds an exclude rule; its file stays in `data/files/`.

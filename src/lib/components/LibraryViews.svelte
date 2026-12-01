@@ -91,6 +91,11 @@
 				<span class="muted">›</span>
 				<a href={href({ dir: c.dir })}>{c.name}</a>
 			{/each}
+			<!-- Links and notes can be shown in any folder, so offer to add them right here. -->
+			<span class="add-here">
+				<a href="/add?folder={encodeURIComponent(data.dir)}#link">+ Link here</a>
+				<a href="/add?folder={encodeURIComponent(data.dir)}#paste">+ Note here</a>
+			</span>
 		</nav>
 	{/if}
 
@@ -162,7 +167,8 @@
 	.row .title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	.date { font-size: 0.85rem; }
 
-	.crumbs { display: flex; gap: 0.4rem; flex-wrap: wrap; margin-bottom: 1rem; }
+	.crumbs { display: flex; gap: 0.4rem; flex-wrap: wrap; align-items: baseline; margin-bottom: 1rem; }
+	.add-here { margin-left: auto; display: flex; gap: 1rem; font-size: 0.85rem; }
 	.folders { margin-bottom: 1rem; }
 	.folder-card { display: flex; flex-direction: column; gap: 0.25rem; text-decoration: none; color: var(--text); }
 	.folder-card:hover { border-color: var(--accent); }

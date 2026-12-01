@@ -8,8 +8,31 @@ export interface Folder {
 	count: number;
 }
 
-/** Folder of an item ('' for top level, or for items with no file such as links). */
-export const folderOf = (item: Item) => item.file_path?.split('/').slice(0, -1).join('/') ?? '';
+/**
+ * The folder an item appears in: its virtual folder if it has one (links, notes), otherwise the
+ * folder its file is in. '' is the top level.
+ */
+export const folderOf = (item: Pick<Item, 'folder' | 'file_path'>) =>
+	item.folder ?? item.file_path?.split('/').slice(0, -1).join('/') ?? '';
+
+/** A folder path as typed, tidied: no leading/trailing or doubled slashes, no "." or "..". */
+export function cleanFolder(path: string): string {
+	return path
+		.split('/')
+		.map((p) => p.trim())
+		.filter((p) => p && p !== '.' && p !== '..')
+		.join('/');
+}
+
+/** Every folder that has something in it, including the folders above those, sorted. */
+export function allFolders(items: Pick<Item, 'folder' | 'file_path'>[]): string[] {
+	const out = new Set<string>();
+	for (const item of items) {
+		const parts = folderOf(item).split('/').filter(Boolean);
+		for (let i = 1; i <= parts.length; i++) out.add(parts.slice(0, i).join('/'));
+	}
+	return [...out].sort((a, b) => a.localeCompare(b));
+}
 
 /** True if `folder` is `dir` or below it. */
 export const inside = (folder: string, dir: string) =>
