@@ -22,6 +22,7 @@
 	import FolderPicker from './FolderPicker.svelte';
 	import ItemCard from './ItemCard.svelte';
 	import SpaceDetails from './SpaceDetails.svelte';
+	import SpacePicker from './SpacePicker.svelte';
 
 	/**
 	 * Spaces: infinite canvases of cards, one shown at a time, with a dial on the right edge to move
@@ -89,6 +90,8 @@
 	let tool = $state<Tool>('grab');
 	let info = $state(store[start.current].info);
 	let detailsOpen = $state(false);
+	/** The table of all spaces, opened from the details dialog. */
+	let pickerOpen = $state(false);
 	let view = $state(store[start.current].view);
 	let positions = $state<Positions>(store[start.current].positions);
 	let heights = $state<Record<number, number>>({});
@@ -532,7 +535,8 @@
 
 	/** Trackpad: two-finger scroll pans; pinch (ctrl+wheel in Chrome and Firefox) zooms. */
 	function onwheel(e: WheelEvent) {
-		if (tool === 'folder') return;
+		// The folder panel and the spaces table scroll as pages do.
+		if (tool === 'folder' || (e.target as Element).closest('.backdrop')) return;
 		e.preventDefault();
 		const p = local(e);
 		if (e.ctrlKey) zoomAt(view.scale * Math.exp(-e.deltaY / 100), p.x, p.y);
@@ -694,6 +698,7 @@
 		pending = null;
 		hover = null;
 		detailsOpen = false;
+		pickerOpen = false;
 		drag = null;
 		// Update the address (so a reload comes back here) without reloading the page, and tell the
 		// server, so the Library link and the Spaces view come back to this space.
@@ -1194,6 +1199,18 @@
 		></div>
 	</div>
 
+	{#if pickerOpen}
+		<SpacePicker
+			rows={allSpaces.map((id) => ({ id, name: store[id].info.name, cards: cardCount(store[id]), tags: store[id].info.tags }))}
+			{current}
+			onpick={(id) => {
+				pickerOpen = false;
+				switchTo(id);
+			}}
+			onclose={() => (pickerOpen = false)}
+		/>
+	{/if}
+
 	<div class="status-area" data-ui>
 		{#if detailsOpen}
 			<SpaceDetails
@@ -1204,13 +1221,17 @@
 				onrename={rename}
 				ontags={setTags}
 				onduplicate={duplicate}
+				onswitch={() => {
+					detailsOpen = false;
+					pickerOpen = true;
+				}}
 				onclose={() => (detailsOpen = false)}
 			/>
 		{/if}
 		<button
 			class="status"
 			aria-expanded={detailsOpen}
-			title="Rename, tag or duplicate this space"
+			title="Rename, tag, duplicate or switch spaces"
 			onclick={() => (detailsOpen = !detailsOpen)}
 		>
 			<!-- While moving between spaces, the line rolls up from one space's name to the next and
