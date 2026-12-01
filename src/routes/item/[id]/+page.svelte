@@ -7,6 +7,7 @@
 	let { data, form }: PageProps = $props();
 	const item = $derived(data.item);
 	let tab = $state<'rendered' | 'source'>('rendered');
+	let svgTab = $state<'image' | 'source'>('image');
 
 	/** Breadcrumbs for the folder the item appears in, like foo › bar. */
 	const crumbs = $derived(
@@ -100,7 +101,17 @@
 </div>
 
 {#if item.kind === 'image'}
-	<img class="full" src="/files/{item.id}" alt={item.title} />
+	{#if data.svgSource}
+		<div class="tabs">
+			<button class:secondary={svgTab !== 'image'} onclick={() => (svgTab = 'image')}>Image</button>
+			<button class:secondary={svgTab !== 'source'} onclick={() => (svgTab = 'source')}>Source</button>
+		</div>
+	{/if}
+	{#if data.svgSource && svgTab === 'source'}
+		{@html data.svgSource}
+	{:else}
+		<img class="full" class:svg={!!data.svgSource} src="/files/{item.id}" alt={item.title} />
+	{/if}
 	<h2>Description (indexed)</h2>
 	<p class="pre">{item.content}</p>
 {:else if item.kind === 'latex'}
@@ -139,6 +150,8 @@
 	h1 { margin: 0.4rem 0; }
 	h2 { font-size: 1rem; }
 	.small { font-size: 0.85rem; }
+	/* SVGs often have no size of their own and a transparent background: give them room and a backdrop. */
+	.full.svg { width: 100%; max-height: 75vh; object-fit: contain; background: #fff; padding: 1rem; }
 	.full { max-width: 100%; border-radius: var(--radius); border: 1px solid var(--border); }
 	.pre { white-space: pre-wrap; }
 	.tabs { display: flex; gap: 0.5rem; margin-bottom: 1rem; }

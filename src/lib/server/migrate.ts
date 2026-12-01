@@ -11,6 +11,17 @@ import { locateFileSync } from './paths';
  * Items whose file changed or went missing since indexing can't be matched up; they keep their
  * stored text until they're re-indexed. Runs at startup and is cheap once nothing is left.
  */
+/**
+ * SVGs used to be indexed as text; they're images now. Clearing their hash makes the inbox
+ * re-index them at startup (see reindexUnhashed).
+ */
+export function markSvgsForReindex() {
+	const n = db
+		.prepare(`UPDATE items SET sha256 = NULL WHERE lower(file_path) LIKE '%.svg' AND kind != 'image' AND removed_at IS NULL`)
+		.run().changes;
+	if (n) console.log(`[migrate] ${n} SVG file${n === 1 ? '' : 's'} will be re-indexed as images`);
+}
+
 export function migrateStorage() {
 	db.exec(`UPDATE items SET preview = substr(content, 1, ${PREVIEW_CHARS}) WHERE preview IS NULL`);
 

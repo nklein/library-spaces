@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { Resvg } from '@resvg/resvg-js';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { basename, dirname, extname } from 'node:path';
 import { checkEmbedModel, db, ensureVectorTable, getItemByPath } from './db';
@@ -22,9 +23,11 @@ const IMAGE_MIME: Record<string, string> = {
 	'.webp': 'image/webp'
 };
 
+const SVG_MIME = 'image/svg+xml';
+
 export function detectKind(filename: string, mime = ''): ItemKind {
 	const ext = extname(filename).toLowerCase();
-	if (mime.startsWith('image/') || ext in IMAGE_MIME) return 'image';
+	if (mime.startsWith('image/') || ext in IMAGE_MIME || ext === '.svg') return 'image';
 	if (ext === '.tex' || ext === '.sty' || ext === '.bib') return 'latex';
 	if (ext === '.md' || ext === '.markdown') return 'markdown';
 	if (CODE_EXTS.has(ext)) return 'code';
@@ -168,7 +171,9 @@ export async function indexFile(relPath: string, absPath: string): Promise<Index
 	const kind = detectKind(title);
 	const ext = extname(title).toLowerCase();
 	let content: string;
-	if (kind === 'image') {
+	if (ext === '.svg') {
+		content = await describeSvg(bytes);
+	} else if (kind === 'image') {
 		content = await describeImage(bytes);
 	} else {
 		if (looksBinary(bytes))
@@ -183,12 +188,52 @@ export async function indexFile(relPath: string, absPath: string): Promise<Index
 
 	const itemId = await addItem(
 		{
-			kind, title, content, fromFile: kind !== 'image', mime: IMAGE_MIME[ext], filePath: relPath,
+			kind, title, content, fromFile: kind !== 'image', mime: ext === '.svg' ? SVG_MIME : IMAGE_MIME[ext], filePath: relPath,
 			sha256: hash
 		},
 		existing?.id
 	);
 	return { itemId, changed: true };
+}
+
+/**
+ * What an SVG is, for the index: the chat model can't read SVG, so it's rendered to a PNG (in
+ * memory) and described like any image; text in the SVG itself (title, desc, text labels) is
+ * added, since that's often what you'd search for in a diagram.
+ */
+async function describeSvg(bytes: Uint8Array): Promise<string> {
+	let source: string;
+	let png: Uint8Array;
+	try {
+		source = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+		png = new Resvg(Buffer.from(bytes), {
+			fitTo: { mode: 'width', value: 768 },
+			background: 'white',
+			font: { loadSystemFonts: true }
+		})
+			.render()
+			.asPng();
+	} catch (e) {
+		throw new UnsupportedFileError(`Not a readable SVG: ${e instanceof Error ? e.message : e}`);
+	}
+	const description = await describeImage(png);
+	const words = svgText(source);
+	return words ? `${description}\n\nText in the image: ${words}` : description;
+}
+
+/** The human-readable text in an SVG: <title>, <desc> and <text> contents, de-duplicated. */
+export function svgText(source: string): string {
+	const found: string[] = [];
+	for (const m of source.matchAll(/<(title|desc|text)\b[^>]*>([\s\S]*?)<\/\1>/gi)) {
+		const text = m[2]
+			.replace(/<[^>]+>/g, ' ')
+			.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'")
+			.replace(/&amp;/g, '&')
+			.replace(/\s+/g, ' ')
+			.trim();
+		if (text && !found.includes(text)) found.push(text);
+	}
+	return found.join(' · ');
 }
 
 /** Decode a file's bytes the way indexing does, so stored ranges line up. */

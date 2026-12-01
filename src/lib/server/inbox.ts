@@ -363,6 +363,21 @@ function scheduleScan(delay = DEBOUNCE_MS) {
 
 /** Re-apply the rules to the whole library (also runs automatically when the rules change). */
 /**
+ * Re-index files whose items have no hash (asked for by a migration, e.g. SVGs becoming images).
+ * Runs once at startup, through the same queue as everything else.
+ */
+async function reindexUnhashed() {
+	const rows = db
+		.prepare(`SELECT file_path FROM items WHERE sha256 IS NULL AND file_path IS NOT NULL AND removed_at IS NULL`)
+		.pluck()
+		.all() as string[];
+	for (const rel of rows) {
+		const found = await locateFile(rel);
+		if (found) await ingestOne(rel, found.abs);
+	}
+}
+
+/**
  * Bring back an item removed from the library: re-index it into the same item, so its places on
  * spaces and its folder are as they were. (For files, delete its exclude rule first.)
  */
@@ -411,6 +426,7 @@ export function startInbox() {
 	// Rules may have been edited while the app was stopped.
 	void removeExcluded().catch((e) => console.error('[inbox] removing excluded items failed:', e));
 	scheduleScan(0);
+	serialize(reindexUnhashed).catch((e) => console.error('[inbox] re-indexing failed:', e));
 }
 
 /**

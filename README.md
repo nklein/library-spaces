@@ -54,6 +54,9 @@ Open http://localhost:5180.
   file's SHA-256. Excerpts are read from the files when searching; if a file changed since it was
   indexed, its excerpts are marked as possibly off until it is re-indexed. Only text with no file
   is stored: fetched link pages and image descriptions (written by `CHAT_MODEL`).
+  SVGs are images too: they're rendered to a PNG in memory (resvg) for `CHAT_MODEL` to describe,
+  and any text in them (title, desc, text labels) is added to the description. Their item page
+  shows them as an image or as highlighted source.
 - **Library** (`/`): grid, list and by-type views, filterable by type. All of them browse by
   folder; the Folders switch turns that off to show everything at and below the current folder.
   Links and notes can be *shown* in any folder (a virtual folder kept in the database; a note's

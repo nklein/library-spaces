@@ -3,7 +3,7 @@ import { allFolders, cleanFolder, folderOf } from '#lib/browse.ts';
 import { getItem, listShownItems, setItemFolder, softRemoveItem } from '#lib/server/db.ts';
 import { indexFile, readItemFile } from '#lib/server/ingest.ts';
 import { locateFile } from '#lib/server/paths.ts';
-import { renderItem } from '#lib/server/render.ts';
+import { highlight, renderItem } from '#lib/server/render.ts';
 import { excludeExactPath } from '#lib/server/rules.ts';
 import type { FileStatus } from '#lib/types.ts';
 import type { Actions, PageServerLoad } from './$types';
@@ -12,6 +12,7 @@ export const load: PageServerLoad = async ({ params }) => {
 	const item = getItem(Number(params.id));
 	if (!item) error(404, 'Not found');
 	let file: { status: FileStatus; location: string; inInbox: boolean } | null = null;
+	let svgSource: string | null = null;
 	if (item.file_path) {
 		const found = await locateFile(item.file_path);
 		const read = found ? await readItemFile(item.file_path, item.sha256) : null;
@@ -22,12 +23,15 @@ export const load: PageServerLoad = async ({ params }) => {
 		};
 		// Text files are shown as they are now; images keep their indexed description.
 		if (item.kind !== 'image') item.content = read?.text ?? '';
+		// SVGs can be shown as an image or as their (highlighted) source.
+		else if (item.file_path.toLowerCase().endsWith('.svg') && read) svgSource = await highlight(read.text, 'xml');
 	}
 	// Links and notes can be shown in any folder (their files, if any, stay where they are).
 	const movable = !item.file_path || item.file_path.startsWith('notes/');
 	return {
 		item,
 		rendered: await renderItem(item),
+		svgSource,
 		fileStatus: file?.status ?? null,
 		file,
 		movable,
