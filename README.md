@@ -1,4 +1,4 @@
-# Library
+# Library-Spaces
 
 A personal library for links, notes, Markdown, LaTeX, code and images, with semantic search and
 question answering powered by Ollama. SvelteKit 3 + Svelte 5, SQLite + sqlite-vec, all local.

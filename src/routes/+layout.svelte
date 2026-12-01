@@ -17,11 +17,11 @@
 
 <svelte:head>
 	<link rel="icon" href={favicon} />
-	<title>Library</title>
+	<title>Library-Spaces</title>
 </svelte:head>
 
 <header>
-	<a class="brand" href="/">Library</a>
+	<a class="brand" href="/">Library-Spaces</a>
 	<nav>
 		{#each nav as n (n.href)}
 			<a href={n.href} aria-current={page.url.pathname === n.href ? 'page' : undefined}>{n.label}</a>
