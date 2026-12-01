@@ -1,0 +1,87 @@
+# library-spaces
+
+A local library of files, links and notes with retrieval-augmented search and answers (Ollama),
+plus "spaces": infinite canvases for arranging cards. Behaviour is documented in `README.md`; this
+file is for working on the code.
+
+## Commands
+
+- `npm run dev` — dev server on http://localhost:5180 (5173 is taken on this machine).
+- `npm run check` — svelte-kit sync + svelte-check. Run after every change; keep it at 0 errors, 0 warnings.
+- `npm run build` — production build (adapter-node). Running it (`node build`) needs `ORIGIN` set,
+  or form POSTs are rejected as cross-site.
+- There is no test suite; changes are verified in a headless browser (see Testing).
+
+## Layout
+
+- `src/lib/server/`
+  - `db.ts` — schema and migrations (additive `ALTER TABLE`s run at import), item/meta helpers.
+  - `ingest.ts` — chunking, embedding, `indexFile`, links, SVG rendering/description.
+  - `inbox.ts` — watches `data/inbox`, moves entries to `data/files`, applies index rules,
+    reconciles on rule changes, restores removed items. All indexing goes through its `serialize`
+    queue (one thing at a time: Ollama handles one request per model).
+  - `rules.ts` — `data/index-rules.txt` parsing, watching, saving.
+  - `search.ts` — hybrid retrieval (keyword lines via FTS5 + embeddings) and streamed answers.
+  - `spaces.ts` — spaces, cards, arrows; `applySpaceOp` handles the canvas's saves.
+  - `migrate.ts` — one-off data migrations run at startup from `hooks.server.ts`.
+  - `paths.ts` — `data/` paths; `within()` guards against escaping them; `locateFile` checks
+    `data/files` then `data/inbox`.
+- `src/lib/components/SpaceView.svelte` — the canvas: tools, selection, arrows, the space dial
+  and the blended transitions between spaces. Large; read the section comments.
+- `src/lib/browse.ts`, `arrows.ts`, `types.ts` — shared by server and browser.
+- `src/routes/` — `/` (Spaces/Grid/List/By type), `item/[id]`, `search` (+ `search/ask`
+  NDJSON stream), `add`, `rules`, `spaces/[id]` (POST ops), `files/[id]` (serves files).
+
+## Conventions (SvelteKit 3 / Svelte 5)
+
+- Import from `src/lib` as `#lib/<path>.ts` (with the extension), not `$lib`.
+- Environment variables are declared in `src/env.ts` (`defineEnvVars`) and read from
+  `$app/env/private`; `building` comes from `$app/env`.
+- `ServerInit` is from `@sveltejs/kit/hooks`; `SubmitFunction` from `$app/forms`.
+- Shallow navigation: `goto(url, { shallow: true, replace: true })` (`pushState`/`replaceState`
+  are deprecated).
+- Runes only. To edit a prop-derived value locally, use a writable `$derived`; initialise state
+  from props inside a function to avoid `state_referenced_locally` warnings.
+- Comments explain *why*; keep the existing tone (short, plain sentences).
+
+## Data and storage
+
+- `data/` is gitignored and is the user's library: `library.db`, `files/`, `inbox/`,
+  `failures/`, `index-rules.txt`. Never modify it while testing; work on a copy.
+- Folders under `data/files` may be symlinks into other repositories. Never write into them.
+- Text files are stored as pointers: chunks are character ranges into the files, and the
+  database keeps only previews, hashes, vectors and a contentless FTS5 index. Only text with no
+  file (link pages, image descriptions) is stored.
+- "Remove from library" is a soft delete (`items.removed_at`) so items can be restored with
+  their places on spaces; code that lists or reconciles items must respect it.
+- Items whose files can't be found are hidden (`listShownItems`), not deleted.
+
+## Gotchas
+
+- Edits to `inbox.ts`, `hooks.server.ts` or migration code need a dev-server **restart**: the
+  inbox watcher and rule-change hook are registered once per process, so HMR leaves the old
+  code running. Say so when a change needs it.
+- Vite refuses a second dev server for the same project; use `--bypass-lock` for a test server.
+- Grabbing on the canvas captures the pointer, so per-element click/dblclick handlers don't fire
+  in grab mode; handle them on the canvas and hit-test (see `ondblclick` in `SpaceView`).
+- Prompt reading on the local GPU is slow (~75 tokens/s): keep answer prompts around 3–4k tokens.
+
+## Testing
+
+Test against a copy of the database in a scratch directory, with a second dev server:
+
+```sh
+sqlite3 data/library.db ".backup /tmp/x/data/library.db"   # plus index-rules.txt, files/ links as needed
+DATA_DIR=/tmp/x/data npx vite dev --port 5199 --strictPort --bypass-lock
+```
+
+Drive it with `playwright-core` (installed outside the project) and Playwright's cached
+Chromium headless shell; wait for `networkidle` before interacting, or clicks land before
+hydration. Avoid heavy Ollama work (embedding, chat) while the user may be using the app, and
+stop test servers when done.
+
+## Working agreements
+
+- Commit only when asked: one commit per finished feature on `develop`, with a message that
+  says what changed and why. Never push.
+- Ask before adding dependencies; disk space is tight.
