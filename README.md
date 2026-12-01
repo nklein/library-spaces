@@ -1,0 +1,85 @@
+# Library
+
+A personal library for links, notes, Markdown, LaTeX, code and images, with semantic search and
+question answering powered by Ollama. SvelteKit 3 + Svelte 5, SQLite + sqlite-vec, all local.
+
+## Run
+
+```sh
+ollama pull embeddinggemma   # embeddings (local)
+ollama pull gemma4:12b
+ollama create gemma4-12b-128k -f Modelfile   # gemma4:12b with a 128k context window (answers + image descriptions)
+npm install
+npm run dev
+```
+
+Open http://localhost:5180.
+
+## How it works
+
+- **Inbox** (`data/inbox/`): drop files, folders, or symlinks to either. The app watches it (the
+  watcher starts when the server answers its first request, so open the app once after starting).
+  - Each file is indexed, then **moved** (never copied) to the same relative path under
+    `data/files/`: `data/inbox/foo/bar.md` becomes `data/files/foo/bar.md`. Symlinks move as
+    symlinks; relative links keep working because `inbox/`, `files/` and `failures/` sit side by side.
+  - A symlink to a folder is indexed through the link, then moved as a single link.
+  - Files that can't be read (binary, not UTF-8, empty, broken links) move to `data/failures/` with a
+    `<name>.error` note. Temporary errors (e.g. Ollama not running) are retried every 30 s, and
+    become failures after 3 attempts. What is indexed is decided by the rules below; `.DS_Store` files in the inbox are deleted.
+  - Each item records the SHA-256 of the bytes that were indexed. Files may change afterwards; the
+    item page says when, with a Re-index button. Dropping a file at a path that already exists in
+    `data/files/` replaces it and re-indexes the same item (skipped if the hash is unchanged).
+- **Rules** (`/rules`, or edit `data/index-rules.txt` directly): decide what gets indexed. One rule
+  per line, `include|exclude name|regex <pattern>`:
+  - `name` matches a file or folder name exactly, at any depth (`exclude name node_modules`).
+  - `regex` is a JavaScript regex tested against the path under `data/files`; folder paths end with
+    `/` (`exclude regex ^library-app/build/$`).
+  - Later lines win; unmatched paths are included. Excluded folders are never descended into.
+  - Defaults exclude hidden files and folders (`.git/`, `.env`, …), `node_modules`, and backups
+    (`~` and `.bak`). The app's own data folder is never indexed, and symlinks that point into it
+    are never followed (they move to `data/files` unindexed).
+  - When the rules change, newly excluded items are removed from the index and newly included files
+    in `data/files` are indexed. Excluded inbox entries still move to `data/files`, unindexed.
+  - The page can check rules before saving: errors by line, what would be removed, and why a given
+    path is included or excluded. "Remove from library" adds an exact-path exclude rule.
+- **Add** (`/add`): shows inbox activity. Uploads go through `data/inbox/` with the same rules.
+  Pasted text is saved as a file in `data/files/notes/` and indexed like any other file. Links are
+  fetched and indexed directly (downloaded images go to `data/files/downloads/`).
+- **Storage**: text is split into ~1200-char chunks at paragraph breaks and embedded with
+  `EMBED_MODEL` into `data/library.db` (sqlite-vec, cosine distance). For files, the database keeps
+  only pointers: each chunk is a character range of the file, plus a ~400-char preview and the
+  file's SHA-256. Excerpts are read from the files when searching; if a file changed since it was
+  indexed, its excerpts are marked as possibly off until it is re-indexed. Only text with no file
+  is stored: fetched link pages and image descriptions (written by `CHAT_MODEL`).
+- **Library** (`/`): grid, list and by-type views, filterable by type. All of them browse by
+  folder; the Folders switch turns that off to show everything at and below the current folder.
+- **Item** (`/item/:id`): folder breadcrumbs and per-type rendering of the file as it is now. Code via Shiki, LaTeX display
+  math via KaTeX (plus highlighted source), Markdown via marked, images inline. "Remove from
+  library" removes the item from the index and adds an exclude rule; its file stays in `data/files/`.
+- **Search & ask** (`/search`): nearest-neighbour search over chunks. Asking sends the 8 best-matching
+  chunks to `CHAT_MODEL` and streams the answer, with citations, as it is written (`POST /search/ask`,
+  newline-delimited JSON). Stop cancels the request in Ollama, and a new question cancels any
+  unfinished one, since Ollama answers one request at a time.
+
+Key files: `src/lib/server/{inbox,rules,ingest,search,render,db,migrate,ollama,paths}.ts`, settings in `src/env.ts`.
+
+## Configuration
+
+Environment variables (declared in `src/env.ts`, put them in `.env`):
+
+| Variable | Default | |
+| --- | --- | --- |
+| `CHAT_MODEL` | `gemma4-12b-128k:latest` | e.g. `gemma4:cloud` after `ollama signin` for a larger, faster model |
+| `EMBED_MODEL` | `embeddinggemma` | recorded in the database; switching models is refused until you delete `data/library.db` to re-index |
+| `OLLAMA_HOST` | `http://localhost:11434` | used for embeddings, and for chat unless `CHAT_BASE_URL` is set |
+| `CHAT_BASE_URL` | (`OLLAMA_HOST`) | Ollama-API server for chat only, e.g. `https://ollama.com` (use names like `gemma4:31b` there) |
+| `CHAT_API_KEY` | (`OLLAMA_API_KEY`) | bearer key for `CHAT_BASE_URL` |
+| `OLLAMA_API_KEY` | (empty) | only for calling `https://ollama.com` directly |
+| `DATA_DIR` | `data` | |
+
+## Notes
+
+- Markdown is rendered as trusted HTML, since it comes from your own files.
+- Link fetching follows any URL you give it; this is meant to run locally, not as a public server.
+- `npm run build && ORIGIN=http://localhost:3000 node build` runs the production server
+  (adapter-node). `ORIGIN` must match the address you browse to, or form posts are rejected.

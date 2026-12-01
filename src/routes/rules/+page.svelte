@@ -1,0 +1,96 @@
+<script lang="ts">
+	import { enhance } from '$app/forms';
+	import type { PageProps } from './$types';
+
+	let { data, form }: PageProps = $props();
+
+	// Editable copies (writable deriveds): keep unsaved edits across "Check", and follow the file
+	// again after a save or when the page data changes.
+	let text = $derived(form && 'text' in form && form.text !== undefined ? form.text : data.rules.text);
+	let testPath = $derived(form && 'testPath' in form ? form.testPath : '');
+	const dirty = $derived(text !== data.rules.text);
+
+	const errors = $derived(form && 'errors' in form ? form.errors : data.rules.errors);
+</script>
+
+<h1>Index rules</h1>
+<p class="muted">
+	Decide what gets indexed from <code>data/inbox</code> and <code>data/files</code>. Saved to
+	<code>{data.rules.file}</code>, which you can also edit directly; changes there are picked up
+	within a second. When the rules change, newly excluded items are removed from the index and newly
+	included files in <code>data/files</code> are indexed. Excluded files are never moved or deleted.
+</p>
+
+{#if !data.rules.applied}
+	<p class="error">
+		The rules file has errors, so the previous rules are still in effect. Fix the lines below.
+	</p>
+{/if}
+
+<form method="POST" class="card editor" use:enhance={() => async ({ update }) => update({ reset: false })}>
+	<textarea name="text" bind:value={text} rows="22" spellcheck="false" aria-label="Rules"></textarea>
+
+	{#if errors?.length}
+		<ul class="errors">
+			{#each errors as e (e.line)}<li class="error">Line {e.line}: {e.message}</li>{/each}
+		</ul>
+	{/if}
+
+	<div class="row">
+		<input name="testPath" bind:value={testPath} placeholder="Test a path, e.g. library-app/node_modules/x/index.js" />
+		<button formaction="?/check" class="secondary">Check</button>
+		<button formaction="?/save" disabled={!dirty}>Save</button>
+	</div>
+</form>
+
+{#if form?.action === 'check' && 'test' in form && form.test}
+	<p class="card result">
+		<code>{form.test.path}</code> would be
+		<strong>{form.test.included ? 'included' : 'excluded'}</strong>
+		{#if form.test.line}by line {form.test.line}{#if form.test.matched && form.test.matched !== form.test.path}
+				(matched the folder <code>{form.test.matched}</code>){/if}{:else}(no rule matches){/if}.
+	</p>
+{/if}
+
+{#if form?.action === 'check' && 'removals' in form && !form.errors?.length}
+	<section class="card result">
+		{#if form.removals.length}
+			<p>Saving would remove <strong>{form.removals.length}</strong> item{form.removals.length === 1 ? '' : 's'} from the index:</p>
+			<ul class="paths">
+				{#each form.removals.slice(0, 100) as r (r.id)}
+					<li><a href="/item/{r.id}">{r.path}</a> <span class="muted">line {r.line}</span></li>
+				{/each}
+			</ul>
+			{#if form.removals.length > 100}<p class="muted">…and {form.removals.length - 100} more.</p>{/if}
+		{:else}
+			<p>Saving would not remove anything from the index.</p>
+		{/if}
+		<p class="muted small">Newly included files are found when the rules are applied.</p>
+	</section>
+{/if}
+
+{#if form?.action === 'save' && 'saved' in form}
+	<p class="card result">Saved. {form.removed} item{form.removed === 1 ? '' : 's'} removed; looking for newly included files…</p>
+{/if}
+
+<form method="POST" action="?/rescan" class="rescan" use:enhance>
+	<button class="secondary">Re-apply rules to the whole library</button>
+	{#if data.reconcile}
+		<span class="muted small">
+			{#if data.reconcile.running}Running…{:else}Last run {data.reconcile.at}: {data.reconcile.removed} removed, {data.reconcile.added} added.{/if}
+		</span>
+	{/if}
+</form>
+
+<style>
+	.editor { display: flex; flex-direction: column; gap: 0.75rem; }
+	textarea { font-family: ui-monospace, monospace; font-size: 0.85rem; line-height: 1.45; resize: vertical; }
+	.row { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+	.row input { flex: 1 1 18rem; }
+	.errors { margin: 0; padding-left: 1.2rem; font-size: 0.9rem; }
+	.result { margin-top: 1rem; overflow-wrap: anywhere; }
+	.paths { font-size: 0.85rem; max-height: 20rem; overflow: auto; }
+	.rescan { display: flex; gap: 0.75rem; align-items: center; flex-wrap: wrap; margin-top: 1.5rem; }
+	.small { font-size: 0.85rem; }
+	code { font-size: 0.85em; overflow-wrap: anywhere; }
+</style>

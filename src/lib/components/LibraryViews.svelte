@@ -1,0 +1,174 @@
+<script lang="ts">
+	import type { Snippet } from 'svelte';
+	import { crumbsFor, subfolderOf as relativeFolder, type Folder } from '#lib/browse.ts';
+	import { KINDS, type Item, type ItemKind } from '#lib/types.ts';
+	import ItemCard from './ItemCard.svelte';
+
+	/** The Grid, List and By type views of the library, browsing by folder unless flattened. */
+	let {
+		data,
+		switcher
+	}: {
+		data: {
+			view: 'grid' | 'list' | 'kinds';
+			kind?: ItemKind;
+			dir: string;
+			flat: boolean;
+			folders: Folder[];
+			items: Item[];
+			counts: Record<string, number>;
+		};
+		switcher: Snippet;
+	} = $props();
+
+	/** A link to this page with some settings changed; the others (view, type, folder) carry over. */
+	function href(params: { kind?: string | null; dir?: string; flat?: boolean }) {
+		const p = new URLSearchParams({ view: data.view });
+		const kind = params.kind === undefined ? data.kind : params.kind;
+		const dir = params.dir ?? data.dir;
+		const flat = params.flat ?? data.flat;
+		if (kind) p.set('kind', kind);
+		if (dir) p.set('dir', dir);
+		if (flat) p.set('flat', '1');
+		return `/?${p}`;
+	}
+
+	const crumbs = $derived(crumbsFor(data.dir));
+	const subfolderOf = (item: Item) => relativeFolder(item, data.dir);
+
+	const grouped = $derived(
+		KINDS.map((k) => ({ kind: k, items: data.items.filter((i) => i.kind === k) })).filter(
+			(g) => g.items.length
+		)
+	);
+	const total = $derived(Object.values(data.counts).reduce((a, b) => a + b, 0));
+</script>
+
+{#snippet card(item: Item)}
+	<ItemCard {item} href="/item/{item.id}" folder={data.flat ? subfolderOf(item) : ''} />
+{/snippet}
+
+{#snippet row(item: Item)}
+	<a class="row" href="/item/{item.id}">
+		<span class="kind">{item.kind}</span>
+		<span class="title">{#if data.flat && subfolderOf(item)}<span class="muted">{subfolderOf(item)}/</span>{/if}{item.title}</span>
+		<span class="muted date">{item.created_at.slice(0, 10)}</span>
+	</a>
+{/snippet}
+
+<div class="toolbar">
+	{@render switcher()}
+	<a
+		class="toggle"
+		href={href({ flat: !data.flat })}
+		role="switch"
+		aria-checked={!data.flat}
+		title={data.flat ? 'Show folders' : 'Show everything in and below this folder at once'}
+	>
+		<span class="track" aria-hidden="true"><span class="knob"></span></span>
+		Folders
+	</a>
+	<div class="filters">
+		<a href={href({ kind: null })} class:active={!data.kind}>All ({total})</a>
+		{#each KINDS as k (k)}
+			{#if data.counts[k]}
+				<a href={href({ kind: k })} class:active={data.kind === k}>{k} ({data.counts[k]})</a>
+			{/if}
+		{/each}
+	</div>
+</div>
+
+{#if total === 0}
+	<div class="card empty">
+		<p>Your library is empty.</p>
+		<a href="/add">Add links, files, images or text</a>
+	</div>
+{:else}
+	{#if crumbs.length || !data.flat}
+		<nav class="crumbs" aria-label="Folder">
+			<a href={href({ dir: '' })}>Library</a>
+			{#each crumbs as c (c.dir)}
+				<span class="muted">›</span>
+				<a href={href({ dir: c.dir })}>{c.name}</a>
+			{/each}
+		</nav>
+	{/if}
+
+	{#if !data.folders.length && !data.items.length}
+		<p class="muted">Nothing here{data.kind ? ` of type ${data.kind}` : ''}.</p>
+	{/if}
+
+	{#if data.view === 'list'}
+		{#if data.folders.length || data.items.length}
+			<div class="card list">
+				{#each data.folders as f (f.dir)}
+					<a class="row" href={href({ dir: f.dir })}>
+						<span class="kind">folder</span>
+						<span class="title">📁 {f.name}</span>
+						<span class="muted date">{f.count} item{f.count === 1 ? '' : 's'}</span>
+					</a>
+				{/each}
+				{#each data.items as item (item.id)}{@render row(item)}{/each}
+			</div>
+		{/if}
+	{:else}
+		{#if data.folders.length}
+			<div class="grid folders">
+				{#each data.folders as f (f.dir)}
+					<a class="card item folder-card" href={href({ dir: f.dir })}>
+						<strong class="title">📁 {f.name}</strong>
+						<span class="muted small">{f.count} item{f.count === 1 ? '' : 's'}</span>
+					</a>
+				{/each}
+			</div>
+		{/if}
+		{#if data.view === 'grid'}
+			{#if data.items.length}
+				<div class="grid">
+					{#each data.items as item (item.id)}{@render card(item)}{/each}
+				</div>
+			{/if}
+		{:else}
+			{#each grouped as g (g.kind)}
+				<section>
+					<h2>{g.kind} <span class="muted">({g.items.length})</span></h2>
+					<div class="grid">
+						{#each g.items as item (item.id)}{@render card(item)}{/each}
+					</div>
+				</section>
+			{/each}
+		{/if}
+	{/if}
+{/if}
+
+<style>
+	.toolbar { display: flex; flex-wrap: wrap; gap: 1rem; align-items: center; margin-bottom: 1.25rem; }
+	.toggle { display: inline-flex; align-items: center; gap: 0.45rem; color: var(--text); text-decoration: none; font-size: 0.9rem; }
+	.track { width: 2rem; height: 1.1rem; border-radius: 999px; background: var(--border); position: relative; transition: background 0.15s; }
+	.knob { position: absolute; top: 0.15rem; left: 0.15rem; width: 0.8rem; height: 0.8rem; border-radius: 50%; background: var(--bg); transition: transform 0.15s; }
+	.toggle[aria-checked='true'] .track { background: var(--accent); }
+	.toggle[aria-checked='true'] .knob { transform: translateX(0.9rem); }
+	.filters { display: flex; flex-wrap: wrap; gap: 0.75rem; font-size: 0.9rem; }
+	.filters a { color: var(--muted); text-decoration: none; }
+	.filters a.active { color: var(--text); font-weight: 600; }
+
+	.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 1rem; }
+	.title { overflow-wrap: anywhere; }
+
+	.list { padding: 0; }
+	.row { display: grid; grid-template-columns: 6rem 1fr auto; gap: 1rem; align-items: center; padding: 0.6rem 1rem; border-bottom: 1px solid var(--border); text-decoration: none; color: var(--text); }
+	.row:last-child { border-bottom: 0; }
+	.row:hover { background: var(--bg); }
+	.row .title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.date { font-size: 0.85rem; }
+
+	.crumbs { display: flex; gap: 0.4rem; flex-wrap: wrap; margin-bottom: 1rem; }
+	.folders { margin-bottom: 1rem; }
+	.folder-card { display: flex; flex-direction: column; gap: 0.25rem; text-decoration: none; color: var(--text); }
+	.folder-card:hover { border-color: var(--accent); }
+	.small { font-size: 0.85rem; }
+
+	section { margin-bottom: 2rem; }
+	h2 { font-size: 1.1rem; text-transform: capitalize; }
+	.empty { text-align: center; padding: 3rem 1rem; }
+</style>

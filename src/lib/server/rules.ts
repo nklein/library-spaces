@@ -1,0 +1,199 @@
+import { existsSync, mkdirSync, readFileSync, statSync, watchFile, writeFileSync } from 'node:fs';
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { config } from './config';
+
+/**
+ * Include/exclude rules for what gets indexed, kept in data/index-rules.txt (editable on disk or
+ * on the /rules page). Paths are relative to data/files (the same as relative to data/inbox).
+ */
+
+export interface Rule {
+	line: number;
+	action: 'include' | 'exclude';
+	type: 'name' | 'regex';
+	pattern: string;
+	regex?: RegExp;
+}
+
+export interface RuleError {
+	line: number;
+	message: string;
+}
+
+mkdirSync(config.dataDir, { recursive: true });
+export const RULES_FILE = join(config.dataDir, 'index-rules.txt');
+
+export const DEFAULT_RULES = `# What gets indexed from data/inbox and data/files.
+#
+# One rule per line:   include|exclude   name|regex   <pattern>
+#   name   exact match on a file or folder name, at any depth (e.g. node_modules)
+#   regex  JavaScript regular expression tested against the path under data/files,
+#          e.g. "notes/rust/hello.rs". Folder paths end with "/", e.g. "library-app/build/".
+#
+# Later lines win; anything no line matches is included. An excluded folder is skipped
+# entirely, so nothing inside it can be included again (like .gitignore).
+# The app's own data folder is never indexed, even through a symlink.
+# Lines starting with # are comments.
+
+# Hidden files and folders: .git/, .env, .DS_Store, .svelte-kit/, ...
+exclude regex (^|/)\\.[^/]+/?$
+
+# Dependencies
+exclude name node_modules
+
+# Backups and editor leftovers: notes.md~, notes.md.bak
+exclude regex (~|\\.bak)/?$
+
+# Examples:
+# exclude regex ^library-app/build/$
+# exclude regex \\.(lock|log)$
+# include name .gitignore
+`;
+
+export function parseRules(text: string): { rules: Rule[]; errors: RuleError[] } {
+	const rules: Rule[] = [];
+	const errors: RuleError[] = [];
+	text.split('\n').forEach((raw, i) => {
+		const line = i + 1;
+		const s = raw.trim();
+		if (!s || s.startsWith('#')) return;
+		const m = s.match(/^(include|exclude)\s+(name|regex)\s+(.+)$/);
+		if (!m) {
+			errors.push({ line, message: 'Expected: include|exclude name|regex <pattern>' });
+			return;
+		}
+		const [, action, type, pattern] = m as unknown as [string, Rule['action'], Rule['type'], string];
+		if (type === 'regex') {
+			try {
+				rules.push({ line, action, type, pattern, regex: new RegExp(pattern) });
+			} catch (e) {
+				errors.push({ line, message: e instanceof Error ? e.message : String(e) });
+			}
+		} else {
+			rules.push({ line, action, type, pattern });
+		}
+	});
+	return { rules, errors };
+}
+
+/** The last rule matching `path` (folders end with "/"), or undefined if none does. */
+export function matchRule(rules: Rule[], path: string): Rule | undefined {
+	const name = path.replace(/\/$/, '').split('/').pop() ?? '';
+	for (let i = rules.length - 1; i >= 0; i--) {
+		const r = rules[i];
+		if (r.type === 'name' ? r.pattern === name : r.regex!.test(path)) return r;
+	}
+	return undefined;
+}
+
+/** Whether a single file or folder path (folders end with "/") is excluded by itself. */
+export function excludesEntry(rules: Rule[], path: string): boolean {
+	return matchRule(rules, path)?.action === 'exclude';
+}
+
+/**
+ * Whether a file at `relPath` should be indexed: neither it nor any folder above it is excluded.
+ * Returns the excluding rule and the path it matched, if any.
+ */
+export function explain(rules: Rule[], relPath: string): { included: boolean; rule?: Rule; matched?: string } {
+	const parts = relPath.split('/');
+	for (let i = 1; i < parts.length; i++) {
+		const folder = parts.slice(0, i).join('/') + '/';
+		const rule = matchRule(rules, folder);
+		if (rule?.action === 'exclude') return { included: false, rule, matched: folder };
+	}
+	const rule = matchRule(rules, relPath);
+	return { included: rule?.action !== 'exclude', rule, matched: rule ? relPath : undefined };
+}
+
+// ---- Loading, watching, saving ----
+
+interface Loaded {
+	text: string;
+	rules: Rule[];
+	errors: RuleError[];
+	loadedAt: string;
+}
+
+let current: Loaded = load();
+const listeners = new Set<(changed: Loaded) => void>();
+
+function load(): Loaded {
+	// Synchronous so the rules exist before anything is ingested.
+	if (!existsSync(RULES_FILE)) writeFileSync(RULES_FILE, DEFAULT_RULES);
+	const text = readFileSync(RULES_FILE, 'utf8');
+	const { rules, errors } = parseRules(text);
+	return { text, rules, errors, loadedAt: new Date().toISOString() };
+}
+
+/**
+ * The active rules. If the file has errors, the last valid rules stay in force (the defaults, if
+ * the file was already broken when the app started).
+ */
+let active: Rule[] = current.errors.length ? parseRules(DEFAULT_RULES).rules : current.rules;
+
+export function rules(): Rule[] {
+	return active;
+}
+
+export function rulesStatus() {
+	return {
+		file: RULES_FILE,
+		text: current.text,
+		errors: current.errors,
+		loadedAt: current.loadedAt,
+		/** False when the file has errors and the previous rules are still being used. */
+		applied: current.errors.length === 0
+	};
+}
+
+function reload() {
+	const next = load();
+	if (next.text === current.text) return;
+	current = next;
+	if (next.errors.length) {
+		console.warn(`[rules] ${RULES_FILE} has errors; keeping the previous rules:`, next.errors);
+		return;
+	}
+	active = next.rules;
+	console.log(`[rules] loaded ${next.rules.length} rules`);
+	for (const fn of listeners) fn(next);
+}
+
+/** Call `fn` whenever valid new rules take effect (file edited or saved from the web). */
+export function onRulesChanged(fn: () => void) {
+	listeners.add(fn);
+}
+
+let watching = false;
+/** Poll the rules file for edits made outside the app (editors often replace the file). */
+export function watchRules() {
+	if (watching) return;
+	watching = true;
+	watchFile(RULES_FILE, { interval: 1000 }, () => {
+		try {
+			if (statSync(RULES_FILE, { throwIfNoEntry: false })) reload();
+		} catch (e) {
+			console.error('[rules] reload failed:', e);
+		}
+	});
+}
+
+/** Validate and save new rules text. Returns the errors instead of saving if there are any. */
+export async function saveRules(text: string): Promise<RuleError[]> {
+	const normalized = text.replace(/\r\n/g, '\n');
+	const { errors } = parseRules(normalized);
+	if (errors.length) return errors;
+	await writeFile(RULES_FILE, normalized.endsWith('\n') ? normalized : normalized + '\n');
+	reload();
+	return [];
+}
+
+const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** Add a rule excluding exactly this path, e.g. when an item is removed from the library. */
+export async function excludeExactPath(relPath: string, why: string) {
+	const text = current.text.endsWith('\n') ? current.text : current.text + '\n';
+	await saveRules(`${text}\n# ${why}\nexclude regex ^${escapeRegex(relPath)}$\n`);
+}

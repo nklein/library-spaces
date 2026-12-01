@@ -1,0 +1,204 @@
+<script lang="ts">
+	import type { AskEvent, SearchHit } from '#lib/types.ts';
+	import type { PageProps } from './$types';
+
+	let { data }: PageProps = $props();
+
+	type Phase = 'idle' | 'searching' | 'reading' | 'writing' | 'done' | 'stopped' | 'error';
+
+	let question = $state('');
+	let phase = $state<Phase>('idle');
+	let answer = $state('');
+	let sources = $state<SearchHit[]>([]);
+	let stats = $state<Extract<AskEvent, { type: 'done' }> | null>(null);
+	let errorMessage = $state('');
+	let elapsed = $state(0);
+	let controller: AbortController | null = null;
+
+	const busy = $derived(phase === 'searching' || phase === 'reading' || phase === 'writing');
+
+	/** Split the answer so citations like [2] become links to the matching source card. */
+	const parts = $derived(answer.split(/(\[\d+\])/g));
+
+	function fmt(seconds: number) {
+		const s = Math.floor(seconds);
+		return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+	}
+
+	function handle(e: AskEvent) {
+		switch (e.type) {
+			case 'sources':
+				sources = e.sources;
+				phase = 'reading';
+				break;
+			case 'token':
+				phase = 'writing';
+				answer += e.text;
+				break;
+			case 'done':
+				stats = e;
+				phase = 'done';
+				break;
+			case 'error':
+				errorMessage = e.message;
+				phase = 'error';
+				break;
+		}
+	}
+
+	async function ask(event: SubmitEvent) {
+		event.preventDefault();
+		if (!question.trim() || busy) return;
+		const ctrl = (controller = new AbortController());
+		phase = 'searching';
+		answer = '';
+		sources = [];
+		stats = null;
+		errorMessage = '';
+		elapsed = 0;
+		const started = performance.now();
+		const timer = setInterval(() => (elapsed = (performance.now() - started) / 1000), 250);
+
+		try {
+			const res = await fetch('/search/ask', {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify({ question }),
+				signal: ctrl.signal
+			});
+			if (!res.ok || !res.body) throw new Error((await res.text()) || res.statusText);
+
+			const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+			let buffer = '';
+			for (;;) {
+				const { value, done } = await reader.read();
+				if (done) break;
+				buffer += value;
+				const lines = buffer.split('\n');
+				buffer = lines.pop() ?? '';
+				for (const line of lines) if (line.trim()) handle(JSON.parse(line));
+			}
+			// `phase` is updated inside handle(), which TypeScript's narrowing can't see.
+			if ((phase as Phase) !== 'error') phase = 'done';
+		} catch (e) {
+			if (ctrl.signal.aborted) phase = 'stopped';
+			else {
+				errorMessage = e instanceof Error ? e.message : String(e);
+				phase = 'error';
+			}
+		} finally {
+			clearInterval(timer);
+			elapsed = (performance.now() - started) / 1000;
+			controller = null;
+		}
+	}
+
+	function stop() {
+		controller?.abort();
+	}
+</script>
+
+{#snippet hitList(hits: SearchHit[], numbered: boolean)}
+	<ol class="hits">
+		{#each hits as h, i (i)}
+			<li class="card" id={numbered ? `source-${i + 1}` : undefined}>
+				<div class="meta">
+					{#if numbered}<strong>[{i + 1}]</strong>{/if}
+					<span class="kind">{h.kind}</span>
+					<a href="/item/{h.item_id}">{h.title}</a>
+					<span class="muted score">{(1 - h.distance).toFixed(3)}</span>
+				</div>
+				{#if h.note}<p class="muted small">{h.note}</p>{/if}
+				<p>{h.text.slice(0, 400)}{h.text.length > 400 ? '…' : ''}</p>
+			</li>
+		{/each}
+	</ol>
+{/snippet}
+
+<h1>Search &amp; ask</h1>
+
+<div class="cols">
+	<section>
+		<h2>Semantic search</h2>
+		<form method="GET" class="bar">
+			<input name="q" value={data.q} placeholder="Find things by meaning…" />
+			<button>Search</button>
+		</form>
+		{#if data.error}
+			<p class="error">{data.error}</p>
+		{:else if data.q && !data.hits.length}
+			<p class="muted">No results. Add something to the library first.</p>
+		{/if}
+		{@render hitList(data.hits, false)}
+	</section>
+
+	<section>
+		<h2>Ask your library</h2>
+		<form class="bar" onsubmit={ask}>
+			<input name="question" bind:value={question} placeholder="Ask a question…" />
+			{#if busy}
+				<button type="button" class="secondary" onclick={stop}>Stop</button>
+			{:else}
+				<button>Ask</button>
+			{/if}
+		</form>
+
+		{#if phase !== 'idle'}
+			<p class="status muted" aria-live="polite">
+				{#if phase === 'searching'}
+					Searching… {fmt(elapsed)}
+				{:else if phase === 'reading'}
+					Reading {sources.length} excerpt{sources.length === 1 ? '' : 's'}… {fmt(elapsed)}
+				{:else if phase === 'writing'}
+					Writing… {fmt(elapsed)}
+				{:else if phase === 'stopped'}
+					Stopped after {fmt(elapsed)}.
+				{:else if phase === 'done'}
+					Done in {fmt(elapsed)}
+					{#if stats?.readSeconds !== undefined && stats.writeSeconds !== undefined}
+						· read {fmt(stats.readSeconds)}, wrote {fmt(stats.writeSeconds)}
+					{/if}
+				{/if}
+			</p>
+		{/if}
+
+		{#if errorMessage}<p class="error">{errorMessage}</p>{/if}
+
+		{#if answer}
+			<div class="card answer">
+				{#each parts as part, i (i)}
+					{#if /^\[\d+\]$/.test(part)}<a href="#source-{part.slice(1, -1)}">{part}</a>{:else}{part}{/if}
+				{/each}
+				{#if phase === 'writing'}<span class="cursor" aria-hidden="true">▍</span>{/if}
+			</div>
+		{/if}
+
+		{#if sources.length}
+			<h3 class="muted">
+				Sources: {sources.length} excerpt{sources.length === 1 ? '' : 's'}
+				{#if stats?.promptTokens}
+					· {stats.promptTokens.toLocaleString()} prompt tokens
+				{/if}
+			</h3>
+			{@render hitList(sources, true)}
+		{/if}
+	</section>
+</div>
+
+<style>
+	.small { font-size: 0.85rem; margin: 0; }
+	.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 2rem; }
+	h2 { font-size: 1.05rem; }
+	h3 { font-size: 0.9rem; font-weight: 600; }
+	.bar { display: flex; gap: 0.5rem; margin-bottom: 1rem; }
+	.status { font-size: 0.9rem; font-variant-numeric: tabular-nums; margin: 0 0 0.75rem; }
+	.hits { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 0.75rem; }
+	.hits p { margin: 0.5rem 0 0; font-size: 0.9rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+	.hits li:target { border-color: var(--accent); }
+	.meta { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
+	.score { margin-left: auto; font-size: 0.8rem; font-variant-numeric: tabular-nums; }
+	.answer { white-space: pre-wrap; }
+	.cursor { animation: blink 1s steps(2) infinite; color: var(--accent); }
+	@keyframes blink { 50% { opacity: 0; } }
+	@media (prefers-reduced-motion: reduce) { .cursor { animation: none; } }
+</style>

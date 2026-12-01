@@ -1,0 +1,253 @@
+import { createHash } from 'node:crypto';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { basename, dirname, extname } from 'node:path';
+import { checkEmbedModel, db, ensureVectorTable, getItemByPath } from './db';
+import { describeImage, embed } from './ollama';
+import { locateFile, paths, within } from './paths';
+import type { ItemKind } from '#lib/types.ts';
+
+/** A problem with the file itself; retrying won't help, so it goes to data/failures. */
+export class UnsupportedFileError extends Error {}
+
+const CODE_EXTS = new Set([
+	'.js', '.mjs', '.ts', '.tsx', '.jsx', '.svelte', '.py', '.rb', '.go', '.rs', '.c', '.h',
+	'.cpp', '.hpp', '.cc', '.java', '.kt', '.swift', '.cs', '.php', '.sh', '.zsh', '.bash',
+	'.lisp', '.lsp', '.cl', '.el', '.clj', '.scm', '.hs', '.ml', '.sql', '.lua', '.r', '.jl',
+	'.json', '.yaml', '.yml', '.toml', '.css', '.scss', '.html', '.xml'
+]);
+
+/** Image types the chat model can describe. */
+const IMAGE_MIME: Record<string, string> = {
+	'.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif',
+	'.webp': 'image/webp'
+};
+
+export function detectKind(filename: string, mime = ''): ItemKind {
+	const ext = extname(filename).toLowerCase();
+	if (mime.startsWith('image/') || ext in IMAGE_MIME) return 'image';
+	if (ext === '.tex' || ext === '.sty' || ext === '.bib') return 'latex';
+	if (ext === '.md' || ext === '.markdown') return 'markdown';
+	if (CODE_EXTS.has(ext)) return 'code';
+	return 'text';
+}
+
+export interface Range {
+	start: number;
+	end: number;
+}
+
+/**
+ * Split text into ~maxChars chunks at paragraph boundaries, as [start, end) ranges of `text`, so a
+ * chunk can be stored as a pointer into its file. Oversized paragraphs are hard-split.
+ */
+export function chunkRanges(text: string, maxChars = 1200): Range[] {
+	// Paragraphs: runs of text between blank lines, with surrounding whitespace trimmed.
+	const paras: Range[] = [];
+	for (const m of text.matchAll(/\S(?:[\s\S]*?\S)?(?=\s*\n\s*\n|\s*$)/g)) {
+		paras.push({ start: m.index, end: m.index + m[0].length });
+	}
+	const chunks: Range[] = [];
+	let cur: Range | null = null;
+	for (const p of paras) {
+		if (p.end - p.start > maxChars) {
+			if (cur) chunks.push(cur), (cur = null);
+			for (let i = p.start; i < p.end; i += maxChars)
+				chunks.push({ start: i, end: Math.min(i + maxChars, p.end) });
+		} else if (cur && p.end - cur.start > maxChars) {
+			chunks.push(cur);
+			cur = { ...p };
+		} else if (cur) cur.end = p.end;
+		else cur = { ...p };
+	}
+	if (cur) chunks.push(cur);
+	return chunks.length ? chunks : [{ start: 0, end: Math.min(text.length, maxChars) }];
+}
+
+export const PREVIEW_CHARS = 400;
+
+export function sha256(bytes: Uint8Array): string {
+	return createHash('sha256').update(bytes).digest('hex');
+}
+
+interface NewItem {
+	kind: ItemKind;
+	title: string;
+	/** The text to index. */
+	content: string;
+	/**
+	 * True when `content` is the decoded text of the item's file: only ranges into the file are
+	 * stored, not the text. Otherwise (links, image descriptions) the text is stored.
+	 */
+	fromFile?: boolean;
+	source?: string;
+	mime?: string;
+	filePath?: string;
+	sha256?: string;
+	tags?: string;
+}
+
+/**
+ * Chunk, embed and store an item. With `replaceId`, that item is re-indexed in place (same id,
+ * new content and chunks). Returns the item id.
+ */
+export async function addItem(item: NewItem, replaceId?: number): Promise<number> {
+	checkEmbedModel();
+	const ranges = chunkRanges(item.content);
+	const texts = ranges.map((r) => item.content.slice(r.start, r.end));
+	// EmbeddingGemma's document prompt format; harmless for other embedding models.
+	const vectors = await embed(texts.map((t) => `title: ${item.title} | text: ${t}`));
+	ensureVectorTable(vectors[0].length);
+
+	const fields = [
+		item.kind, item.title, item.source ?? null, item.mime ?? null, item.filePath ?? null,
+		item.fromFile ? '' : item.content, item.sha256 ?? null,
+		item.content.slice(0, PREVIEW_CHARS)
+	];
+	const insertChunk = db.prepare(
+		`INSERT INTO chunks (item_id, ord, text, start, end) VALUES (?, ?, ?, ?, ?)`
+	);
+	const insertVec = db.prepare(`INSERT INTO vec_chunks (chunk_id, embedding) VALUES (?, ?)`);
+
+	const tx = db.transaction(() => {
+		let itemId: number;
+		if (replaceId !== undefined) {
+			db.prepare(
+				`DELETE FROM vec_chunks WHERE chunk_id IN (SELECT id FROM chunks WHERE item_id = ?)`
+			).run(replaceId);
+			db.prepare(`DELETE FROM chunks WHERE item_id = ?`).run(replaceId);
+			db.prepare(
+				`UPDATE items SET kind = ?, title = ?, source = ?, mime = ?, file_path = ?, content = ?,
+				 sha256 = ?, preview = ?, indexed_at = datetime('now') WHERE id = ?`
+			).run(...fields, replaceId);
+			itemId = replaceId;
+		} else {
+			itemId = Number(
+				db.prepare(
+					`INSERT INTO items (kind, title, source, mime, file_path, content, sha256, preview, tags, indexed_at)
+					 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))`
+				).run(...fields, item.tags ?? '').lastInsertRowid
+			);
+		}
+		ranges.forEach((r, i) => {
+			const { lastInsertRowid: chunkId } = item.fromFile
+				? insertChunk.run(itemId, i, '', r.start, r.end)
+				: insertChunk.run(itemId, i, texts[i], null, null);
+			// vec0 requires an integer key; better-sqlite3 sends plain numbers as REAL, so use BigInt.
+			insertVec.run(BigInt(chunkId), Buffer.from(new Float32Array(vectors[i]).buffer));
+		});
+		return itemId;
+	});
+	return tx();
+}
+
+/** True if the bytes look binary (a NUL byte early on), which text decoding would mangle. */
+function looksBinary(bytes: Uint8Array): boolean {
+	return bytes.subarray(0, 8192).includes(0);
+}
+
+export interface IndexResult {
+	itemId: number;
+	/** False when the file's hash matched what was already indexed, so nothing was redone. */
+	changed: boolean;
+}
+
+/**
+ * Index the file at `absPath` as the item for `relPath` (its path under data/files once moved).
+ * Re-indexes the existing item for that path if the content changed; skips it if not.
+ */
+export async function indexFile(relPath: string, absPath: string): Promise<IndexResult> {
+	checkEmbedModel(); // fail before describing an image
+	const bytes = new Uint8Array(await readFile(absPath));
+	const hash = sha256(bytes);
+	const existing = getItemByPath(relPath);
+	if (existing?.sha256 === hash) return { itemId: existing.id, changed: false };
+
+	const title = basename(relPath);
+	const kind = detectKind(title);
+	const ext = extname(title).toLowerCase();
+	let content: string;
+	if (kind === 'image') {
+		content = await describeImage(bytes);
+	} else {
+		if (looksBinary(bytes))
+			throw new UnsupportedFileError(`Unsupported binary file type "${ext || '(none)'}".`);
+		try {
+			content = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+		} catch {
+			throw new UnsupportedFileError('Not valid UTF-8 text.');
+		}
+		if (!content.trim()) throw new UnsupportedFileError('File is empty.');
+	}
+
+	const itemId = await addItem(
+		{
+			kind, title, content, fromFile: kind !== 'image', mime: IMAGE_MIME[ext], filePath: relPath,
+			sha256: hash
+		},
+		existing?.id
+	);
+	return { itemId, changed: true };
+}
+
+/** Decode a file's bytes the way indexing does, so stored ranges line up. */
+export function decodeText(bytes: Uint8Array): string {
+	return new TextDecoder('utf-8').decode(bytes);
+}
+
+/**
+ * The current text of an item's file and whether it still matches what was indexed. Null if the
+ * file is gone.
+ */
+export async function readItemFile(
+	filePath: string,
+	indexedHash: string | null
+): Promise<{ text: string; bytes: Uint8Array; current: boolean } | null> {
+	const found = await locateFile(filePath);
+	if (!found) return null;
+	try {
+		const bytes = new Uint8Array(await readFile(found.abs));
+		return { text: decodeText(bytes), bytes, current: !!indexedHash && sha256(bytes) === indexedHash };
+	} catch {
+		return null;
+	}
+}
+
+function htmlToText(html: string): { title: string; text: string } {
+	const title = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1]?.trim() ?? '';
+	const text = html
+		.replace(/<(script|style|noscript|svg)[\s\S]*?<\/\1>/gi, ' ')
+		.replace(/<\/(p|div|li|h[1-6]|br|tr|section|article)>/gi, '\n\n')
+		.replace(/<[^>]+>/g, ' ')
+		.replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<')
+		.replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'")
+		.replace(/[ \t]+/g, ' ')
+		.replace(/\n\s*\n\s*(\n\s*)+/g, '\n\n')
+		.trim();
+	return { title, text };
+}
+
+export async function ingestLink(url: string): Promise<number> {
+	checkEmbedModel();
+	const res = await fetch(url, { signal: AbortSignal.timeout(15000), redirect: 'follow' });
+	if (!res.ok) throw new Error(`Fetching ${url} failed: ${res.status} ${res.statusText}`);
+	const type = res.headers.get('content-type') ?? '';
+
+	if (type.startsWith('image/')) {
+		// Downloaded images need a home on disk; keep them under data/files/downloads/.
+		const bytes = new Uint8Array(await res.arrayBuffer());
+		const name = basename(new URL(url).pathname) || 'image';
+		const relPath = `downloads/${Date.now()}-${name}`;
+		const abs = within(paths.files, relPath);
+		await mkdir(dirname(abs), { recursive: true });
+		await writeFile(abs, bytes);
+		const content = await describeImage(bytes);
+		return addItem({
+			kind: 'image', title: name, content, source: url, mime: type, filePath: relPath,
+			sha256: sha256(bytes)
+		});
+	}
+
+	const body = await res.text();
+	const { title, text } = type.includes('html') ? htmlToText(body) : { title: '', text: body };
+	return addItem({ kind: 'link', title: title || url, content: text || url, source: url, mime: type });
+}

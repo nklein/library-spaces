@@ -1,0 +1,92 @@
+export const KINDS = ['link', 'text', 'markdown', 'latex', 'code', 'image'] as const;
+export type ItemKind = (typeof KINDS)[number];
+
+export interface Item {
+	id: number;
+	kind: ItemKind;
+	title: string;
+	source: string | null;
+	mime: string | null;
+	file_path: string | null;
+	content: string;
+	tags: string;
+	created_at: string;
+	/** SHA-256 (hex) of the bytes that were indexed; the file may have changed since. */
+	sha256: string | null;
+	indexed_at: string | null;
+	/** The first ~400 characters of the indexed text. */
+	preview: string | null;
+}
+
+/** Whether a file-backed item's file still matches what was indexed. */
+export type FileStatus = 'current' | 'changed' | 'missing';
+
+export interface SearchHit {
+	item_id: number;
+	kind: ItemKind;
+	title: string;
+	text: string;
+	distance: number;
+	/** Set when the excerpt may not match what was indexed (the file changed or is missing). */
+	note?: string;
+}
+
+/** Events streamed as newline-delimited JSON by POST /search/ask. */
+export type AskEvent =
+	| { type: 'sources'; sources: SearchHit[] }
+	| { type: 'token'; text: string }
+	| {
+			type: 'done';
+			/** Prompt tokens Ollama actually processed (prompt_eval_count). */
+			promptTokens?: number;
+			answerTokens?: number;
+			/** Time spent reading the prompt, then generating, in seconds. */
+			readSeconds?: number;
+			writeSeconds?: number;
+	  }
+	| { type: 'error'; message: string };
+
+/** Arrow looks: line style, and arrowheads at neither end, the end, or both ends. */
+export const ARROW_STYLES = ['line', 'dashed', 'arrow', 'dashed-arrow', 'double', 'dashed-double'] as const;
+export type ArrowStyle = (typeof ARROW_STYLES)[number];
+
+/**
+ * An infinite canvas of cards. The view is saved as the world point at the center of the canvas
+ * plus the scale, so it comes back centered on a different-sized window.
+ */
+export interface Space {
+	id: number;
+	name: string;
+	tags: string[];
+	scale: number;
+	center_x: number;
+	center_y: number;
+}
+
+/** An item's card on a space: the world position of its top-left corner, and its stacking order. */
+export interface SpaceCard {
+	item_id: number;
+	x: number;
+	y: number;
+	/** Higher is drawn on top. */
+	z: number;
+}
+
+export interface SpaceArrow {
+	id: number;
+	from_item: number;
+	to_item: number;
+	style: ArrowStyle;
+	/** The bend: the curve's control point, relative to the midpoint of the two cards. Null = straight. */
+	bend_x: number | null;
+	bend_y: number | null;
+}
+
+/** Changes the canvas sends to POST /spaces/:id. */
+export type SpaceOp =
+	| { op: 'view'; scale: number; center_x: number; center_y: number }
+	| { op: 'place'; cards: SpaceCard[] }
+	| { op: 'remove'; item_ids: number[] }
+	| { op: 'arrow'; from_item: number; to_item: number; style: ArrowStyle }
+	| { op: 'bend'; id: number; bend_x: number | null; bend_y: number | null }
+	| { op: 'unarrow'; ids: number[] };

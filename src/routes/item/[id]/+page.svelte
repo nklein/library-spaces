@@ -1,0 +1,98 @@
+<script lang="ts">
+	import type { PageProps } from './$types';
+
+	let { data, form }: PageProps = $props();
+	const item = $derived(data.item);
+	let tab = $state<'rendered' | 'source'>('rendered');
+
+	/** Folder breadcrumbs for a file path like "foo/bar/baz.md": foo › bar. */
+	const crumbs = $derived(
+		(item.file_path?.split('/').slice(0, -1) ?? []).map((name, i, all) => ({
+			name,
+			dir: all.slice(0, i + 1).join('/')
+		}))
+	);
+</script>
+
+<nav class="crumbs small" aria-label="Folder">
+	<a href="/?view=grid">Library</a>
+	{#each crumbs as c (c.dir)}
+		<span class="muted">›</span>
+		<a href="/?view=grid&dir={encodeURIComponent(c.dir)}">{c.name}</a>
+	{/each}
+</nav>
+
+<div class="head">
+	<div>
+		<span class="kind">{item.kind}</span>
+		<h1>{item.title}</h1>
+		{#if item.source?.startsWith('http')}
+			<a href={item.source} target="_blank" rel="noopener noreferrer">{item.source}</a>
+		{/if}
+		<p class="muted small">
+			{#if data.file}<code>{data.file.location}</code>{#if data.file.inInbox}
+					(still in the inbox; it moves to <code>data/files</code> when its folder is done){/if} · {/if}
+			Indexed {item.indexed_at ?? item.created_at}
+			{#if item.sha256}· <span title="SHA-256 of the indexed bytes: {item.sha256}">sha256 {item.sha256.slice(0, 12)}…</span>{/if}
+		</p>
+		{#if data.fileStatus === 'changed'}
+			<form method="POST" action="?/reindex" class="notice small">
+				The file has changed since it was indexed.
+				<button class="secondary">Re-index</button>
+			</form>
+		{:else if data.fileStatus === 'missing'}
+			<p class="notice small error">The file is no longer at <code>{data.file?.location}</code>.</p>
+		{/if}
+		{#if form?.error}<p class="error small">{form.error}</p>{/if}
+	</div>
+	<form method="POST" action="?/delete">
+		<button class="danger" title={item.file_path ? 'Removes it from the index and adds an exclude rule for this path; the file stays in data/files' : undefined}>
+			Remove from library
+		</button>
+	</form>
+</div>
+
+{#if item.kind === 'image'}
+	<img class="full" src="/files/{item.id}" alt={item.title} />
+	<h2>Description (indexed)</h2>
+	<p class="pre">{item.content}</p>
+{:else if item.kind === 'latex'}
+	<div class="tabs">
+		<button class:secondary={tab !== 'rendered'} onclick={() => (tab = 'rendered')}>Math</button>
+		<button class:secondary={tab !== 'source'} onclick={() => (tab = 'source')}>Source</button>
+	</div>
+	{#if tab === 'rendered'}
+		{#if data.rendered.math?.length}
+			<div class="card math">
+				{#each data.rendered.math as m, i (i)}<div>{@html m}</div>{/each}
+			</div>
+		{:else}
+			<p class="muted">No display math found in this document.</p>
+		{/if}
+	{:else}
+		{@html data.rendered.html}
+	{/if}
+{:else if item.kind === 'code'}
+	{@html data.rendered.html}
+{:else if item.kind === 'markdown'}
+	<article class="card prose">{@html data.rendered.html}</article>
+{:else}
+	<article class="card pre">{item.content}</article>
+{/if}
+
+<style>
+	.head { display: flex; justify-content: space-between; gap: 1rem; align-items: flex-start; margin-bottom: 1rem; }
+	.head > div { min-width: 0; overflow-wrap: anywhere; }
+	.crumbs { display: flex; gap: 0.4rem; flex-wrap: wrap; margin-bottom: 0.5rem; }
+	.notice { display: flex; gap: 0.75rem; align-items: center; flex-wrap: wrap; margin: 0.5rem 0; }
+	code { font-size: 0.85em; }
+	h1 { margin: 0.4rem 0; }
+	h2 { font-size: 1rem; }
+	.small { font-size: 0.85rem; }
+	.full { max-width: 100%; border-radius: var(--radius); border: 1px solid var(--border); }
+	.pre { white-space: pre-wrap; }
+	.tabs { display: flex; gap: 0.5rem; margin-bottom: 1rem; }
+	.math { display: flex; flex-direction: column; gap: 1rem; overflow-x: auto; }
+	.prose :global(img) { max-width: 100%; }
+	.prose :global(pre) { overflow-x: auto; }
+</style>

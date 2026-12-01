@@ -1,0 +1,48 @@
+<script lang="ts">
+	import LibraryViews from '#lib/components/LibraryViews.svelte';
+	import SpaceView from '#lib/components/SpaceView.svelte';
+	import type { PageProps } from './$types';
+
+	let { data }: PageProps = $props();
+
+	const views = [
+		{ id: 'spaces', label: 'Spaces' },
+		{ id: 'grid', label: 'Grid' },
+		{ id: 'list', label: 'List' },
+		{ id: 'kinds', label: 'By type' }
+	];
+
+	/** Switching between Grid, List and By type keeps the type filter and folder. */
+	function viewHref(view: string) {
+		if (view === 'spaces') return '/';
+		const p = new URLSearchParams({ view });
+		if (data.view !== 'spaces') {
+			if (data.kind) p.set('kind', data.kind);
+			if (data.dir) p.set('dir', data.dir);
+			if (data.flat) p.set('flat', '1');
+		}
+		return `/?${p}`;
+	}
+</script>
+
+{#snippet switcher()}
+	<div class="seg" role="group" aria-label="View">
+		{#each views as v (v.id)}
+			<a href={viewHref(v.id)} aria-current={data.view === v.id ? 'true' : undefined}>{v.label}</a>
+		{/each}
+	</div>
+{/snippet}
+
+{#if data.view === 'spaces'}
+	{#key data.space.id}
+		<SpaceView space={data.space} cards={data.cards} arrows={data.arrows} items={data.items} {switcher} />
+	{/key}
+{:else}
+	<LibraryViews {data} {switcher} />
+{/if}
+
+<style>
+	.seg { display: inline-flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; background: var(--surface); }
+	.seg a { padding: 0.35rem 0.8rem; text-decoration: none; color: var(--muted); }
+	.seg a[aria-current] { background: var(--accent); color: var(--bg); }
+</style>

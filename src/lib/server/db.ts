@@ -1,0 +1,184 @@
+import Database from 'better-sqlite3';
+import * as sqliteVec from 'sqlite-vec';
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { config } from './config';
+import { paths } from './paths';
+import type { Item, ItemKind } from '#lib/types.ts';
+
+for (const dir of [paths.inbox, paths.files, paths.failures]) mkdirSync(dir, { recursive: true });
+
+export const db = new Database(join(config.dataDir, 'library.db'));
+db.pragma('journal_mode = WAL');
+db.pragma('foreign_keys = ON');
+sqliteVec.load(db);
+
+db.exec(`
+	CREATE TABLE IF NOT EXISTS items (
+		id         INTEGER PRIMARY KEY,
+		kind       TEXT NOT NULL,
+		title      TEXT NOT NULL,
+		source     TEXT,          -- original URL, if any
+		mime       TEXT,
+		file_path  TEXT,          -- path relative to data/files (may be a symlink or under one)
+		content    TEXT NOT NULL, -- text that has no file: link pages, image descriptions ('' for text files)
+		tags       TEXT NOT NULL DEFAULT '',
+		created_at TEXT NOT NULL DEFAULT (datetime('now'))
+	);
+	CREATE TABLE IF NOT EXISTS chunks (
+		id      INTEGER PRIMARY KEY,
+		item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+		ord     INTEGER NOT NULL,
+		text    TEXT NOT NULL      -- '' when the chunk is a range of its item's file (see start/end)
+	);
+	CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+
+	-- Spaces: infinite canvases of cards. The view is the world point at the canvas center + scale.
+	CREATE TABLE IF NOT EXISTS spaces (
+		id         INTEGER PRIMARY KEY,
+		name       TEXT NOT NULL,
+		scale      REAL NOT NULL DEFAULT 1,
+		center_x   REAL NOT NULL DEFAULT 0,
+		center_y   REAL NOT NULL DEFAULT 0,
+		created_at TEXT NOT NULL DEFAULT (datetime('now'))
+	);
+	CREATE TABLE IF NOT EXISTS space_tags (
+		space_id INTEGER NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
+		tag      TEXT NOT NULL,
+		PRIMARY KEY (space_id, tag)
+	);
+	-- An item can be on many spaces, at a different place on each.
+	CREATE TABLE IF NOT EXISTS space_cards (
+		space_id INTEGER NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
+		item_id  INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+		x        REAL NOT NULL,
+		y        REAL NOT NULL,
+		PRIMARY KEY (space_id, item_id)
+	);
+	-- Arrows join two cards on the same space and go when either card leaves it.
+	CREATE TABLE IF NOT EXISTS space_arrows (
+		id        INTEGER PRIMARY KEY,
+		space_id  INTEGER NOT NULL,
+		from_item INTEGER NOT NULL,
+		to_item   INTEGER NOT NULL,
+		style     TEXT NOT NULL,
+		bend_x    REAL,
+		bend_y    REAL,
+		FOREIGN KEY (space_id, from_item) REFERENCES space_cards(space_id, item_id) ON DELETE CASCADE,
+		FOREIGN KEY (space_id, to_item) REFERENCES space_cards(space_id, item_id) ON DELETE CASCADE
+	);
+`);
+
+// Columns added after the first release; add them to existing databases.
+const itemColumns = new Set(
+	(db.prepare(`PRAGMA table_info(items)`).all() as { name: string }[]).map((c) => c.name)
+);
+if (!itemColumns.has('sha256')) db.exec(`ALTER TABLE items ADD COLUMN sha256 TEXT`); // of the indexed bytes
+if (!itemColumns.has('indexed_at')) db.exec(`ALTER TABLE items ADD COLUMN indexed_at TEXT`);
+// The first ~400 characters of the indexed text, for cards and lists.
+if (!itemColumns.has('preview')) db.exec(`ALTER TABLE items ADD COLUMN preview TEXT`);
+const chunkColumns = new Set(
+	(db.prepare(`PRAGMA table_info(chunks)`).all() as { name: string }[]).map((c) => c.name)
+);
+// For text files, a chunk is the character range [start, end) of the file as decoded when indexed.
+if (!chunkColumns.has('start')) db.exec(`ALTER TABLE chunks ADD COLUMN start INTEGER`);
+if (!chunkColumns.has('end')) db.exec(`ALTER TABLE chunks ADD COLUMN end INTEGER`);
+const cardColumns = new Set(
+	(db.prepare(`PRAGMA table_info(space_cards)`).all() as { name: string }[]).map((c) => c.name)
+);
+// Stacking order on the space: higher is drawn on top.
+if (!cardColumns.has('z')) db.exec(`ALTER TABLE space_cards ADD COLUMN z INTEGER NOT NULL DEFAULT 0`);
+// A file's path identifies its item: dropping a file at the same path again re-indexes that item.
+db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS items_file_path ON items(file_path) WHERE file_path IS NOT NULL`);
+
+export function getItemByPath(filePath: string): Item | undefined {
+	return db.prepare(`SELECT * FROM items WHERE file_path = ?`).get(filePath) as Item | undefined;
+}
+
+export function getMeta(key: string): string | undefined {
+	const row = db.prepare(`SELECT value FROM meta WHERE key = ?`).get(key) as { value: string } | undefined;
+	return row?.value;
+}
+
+export function setMeta(key: string, value: string) {
+	db.prepare(`INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)`).run(key, value);
+}
+
+/** Ollama treats `embeddinggemma` and `embeddinggemma:latest` as the same model. */
+function normalizeModel(name: string): string {
+	const last = name.split('/').pop() ?? name;
+	return last.includes(':') ? name : `${name}:latest`;
+}
+
+const reindexHint = () =>
+	`Set EMBED_MODEL back, or delete ${config.dataDir}/library.db to re-index with the new model.`;
+
+/**
+ * Vectors from different embedding models are not comparable, even when they have the same
+ * dimension, so refuse to mix them. Call before embedding anything for storage or search.
+ */
+export function checkEmbedModel() {
+	const stored = getMeta('embed_model');
+	if (stored && stored !== normalizeModel(config.embedModel))
+		throw new Error(
+			`This library was indexed with embedding model "${stored}", but EMBED_MODEL is ` +
+				`"${config.embedModel}". ${reindexHint()}`
+		);
+}
+
+/** vec0 tables need a fixed dimension, so the vector table is created on first embed. */
+export function ensureVectorTable(dims: number) {
+	checkEmbedModel();
+	const storedDims = getMeta('embed_dims');
+	if (storedDims) {
+		if (Number(storedDims) !== dims)
+			throw new Error(
+				`Index was built with ${storedDims}-dim embeddings but the model returned ${dims}. ${reindexHint()}`
+			);
+		// Libraries indexed before the model name was recorded: adopt the current model.
+		if (!getMeta('embed_model')) setMeta('embed_model', normalizeModel(config.embedModel));
+		return;
+	}
+	const create = db.transaction(() => {
+		db.exec(`CREATE VIRTUAL TABLE IF NOT EXISTS vec_chunks USING vec0(
+			chunk_id INTEGER PRIMARY KEY, embedding float[${dims}] distance_metric=cosine)`);
+		setMeta('embed_dims', String(dims));
+		setMeta('embed_model', normalizeModel(config.embedModel));
+	});
+	create();
+}
+
+export function hasVectorTable() {
+	return !!db.prepare(`SELECT 1 FROM meta WHERE key = 'embed_dims'`).get();
+}
+
+export function listItems(kind?: ItemKind): Item[] {
+	// `content` here is only the preview; getItem has the stored text, if any.
+	const sql = `SELECT id, kind, title, source, mime, file_path,
+		coalesce(preview, substr(content, 1, 400)) AS content, tags, created_at
+		FROM items ${kind ? 'WHERE kind = ?' : ''} ORDER BY created_at DESC, id DESC`;
+	return (kind ? db.prepare(sql).all(kind) : db.prepare(sql).all()) as Item[];
+}
+
+export function getItem(id: number): Item | undefined {
+	return db.prepare(`SELECT * FROM items WHERE id = ?`).get(id) as Item | undefined;
+}
+
+export function kindCounts(): Record<string, number> {
+	const rows = db.prepare(`SELECT kind, count(*) AS n FROM items GROUP BY kind`).all() as {
+		kind: string;
+		n: number;
+	}[];
+	return Object.fromEntries(rows.map((r) => [r.kind, r.n]));
+}
+
+export function deleteItem(id: number) {
+	const tx = db.transaction(() => {
+		if (hasVectorTable())
+			db.prepare(
+				`DELETE FROM vec_chunks WHERE chunk_id IN (SELECT id FROM chunks WHERE item_id = ?)`
+			).run(id);
+		db.prepare(`DELETE FROM items WHERE id = ?`).run(id);
+	});
+	tx();
+}
