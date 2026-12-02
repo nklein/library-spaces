@@ -9,6 +9,7 @@ const root = resolve(config.dataDir);
  * data/inbox     drop files, directories, or symlinks to either here
  * data/files     entries move here once ingested, keeping their relative paths
  * data/failures  entries that could not be ingested, each with a `<name>.error` note
+ * data/thumbs    small copies of large images for cards, made on demand
  *
  * inbox/x, files/x and failures/x sit at the same depth, so moving a relative symlink between
  * them keeps it pointing at the same target.
@@ -16,7 +17,9 @@ const root = resolve(config.dataDir);
 export const paths = {
 	inbox: join(root, 'inbox'),
 	files: join(root, 'files'),
-	failures: join(root, 'failures')
+	failures: join(root, 'failures'),
+	/** Thumbnails of large images, made on demand; safe to delete. */
+	thumbs: join(root, 'thumbs')
 };
 
 /**

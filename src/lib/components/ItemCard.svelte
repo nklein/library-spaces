@@ -27,7 +27,7 @@
 	<!-- The name comes first, so it stays readable when cards overlap on a space. -->
 	<strong class="title">{item.title}</strong>
 	{#if item.kind === 'image' && item.file_path}
-		<img src="/files/{item.id}" alt={item.title} loading="lazy" draggable="false" />
+		<img src="/files/{item.id}?thumb" alt={item.title} loading="lazy" draggable="false" />
 	{:else if item.kind === 'code' || item.kind === 'latex'}
 		<pre class="snippet mono">{item.content.slice(0, 240)}</pre>
 	{:else}

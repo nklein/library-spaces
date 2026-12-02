@@ -1,25 +1,40 @@
 import { error } from '@sveltejs/kit';
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { getItem } from '#lib/server/db.ts';
 import { locateFile } from '#lib/server/paths.ts';
+import { thumbnail } from '#lib/server/thumbs.ts';
 import type { RequestHandler } from './$types';
 
-export const GET: RequestHandler = async ({ params }) => {
+/** `?thumb` asks for a small copy of a large image, for cards; anything else gets the file. */
+export const GET: RequestHandler = async ({ params, url, request }) => {
 	const item = getItem(Number(params.id));
 	if (!item?.file_path) error(404, 'No stored file');
-	let bytes: Buffer;
+	let path: string;
+	let type = item.mime || 'application/octet-stream';
 	try {
 		const found = await locateFile(item.file_path);
 		if (!found) throw new Error('missing');
-		bytes = await readFile(found.abs);
+		path = found.abs;
+		if (url.searchParams.has('thumb') && item.kind === 'image') {
+			const thumb = await thumbnail(item.id, found.abs).catch((e) => {
+				console.error(`[thumbs] ${item.file_path}:`, e instanceof Error ? e.message : e);
+				return null; // fall back to the original
+			});
+			if (thumb) [path, type] = [thumb, 'image/webp'];
+		}
 	} catch {
 		error(404, `data/files/${item.file_path} is missing`);
 	}
-	return new Response(new Uint8Array(bytes), {
+	// Files can change in place, so the browser revalidates every time; the ETag makes that cheap.
+	const st = await stat(path);
+	const etag = `"${st.size}-${Math.round(st.mtimeMs)}"`;
+	const cache = { etag, 'cache-control': 'private, no-cache' };
+	if (request.headers.get('if-none-match') === etag)
+		return new Response(null, { status: 304, headers: cache });
+	return new Response(new Uint8Array(await readFile(path)), {
 		headers: {
-			'content-type': item.mime || 'application/octet-stream',
-			// Files can change in place now, so revalidate instead of caching for an hour.
-			'cache-control': 'private, no-cache',
+			'content-type': type,
+			...cache,
 			// Never let a stored file run script in this origin.
 			'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox"
 		}

@@ -57,6 +57,9 @@ Open http://localhost:5180.
   SVGs are images too: they're rendered to a PNG in memory (resvg) for `CHAT_MODEL` to describe,
   and any text in them (title, desc, text labels) is added to the description. Their item page
   shows them as an image or as highlighted source.
+  Cards show large images (over ~300 KB) as small WebP thumbnails, made on first view with
+  ImageMagick (`magick`, which must be installed) and kept in `data/thumbs/` (safe to delete);
+  the item page shows the original.
 - **Library** (`/`): grid, list and by-type views, filterable by type. All of them browse by
   folder; the Folders switch turns that off to show everything at and below the current folder.
   Links and notes can be *shown* in any folder (a virtual folder kept in the database; a note's
