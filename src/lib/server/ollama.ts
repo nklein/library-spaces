@@ -44,6 +44,9 @@ export async function describeImage(bytes: Uint8Array): Promise<string> {
 	const res = await chatClient.chat({
 		model: config.chatModel,
 		think: false, // gemma4 is a thinking model; skip reasoning for faster replies
+		// A description can fall into a repetition loop and run on until the context is full
+		// (hours with a 128k context). Cap its length so a loop ends in about a minute.
+		options: { num_predict: 1024, repeat_penalty: 1.1 },
 		messages: [
 			{
 				role: 'user',
