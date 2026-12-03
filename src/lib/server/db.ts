@@ -87,6 +87,9 @@ const chunkColumns = new Set(
 // For text files, a chunk is the character range [start, end) of the file as decoded when indexed.
 if (!chunkColumns.has('start')) db.exec(`ALTER TABLE chunks ADD COLUMN start INTEGER`);
 if (!chunkColumns.has('end')) db.exec(`ALTER TABLE chunks ADD COLUMN end INTEGER`);
+// PDFs: the page a chunk starts on. Its text keeps the form feeds that end pages, so the pages
+// of anything inside it can be counted from there.
+if (!chunkColumns.has('page')) db.exec(`ALTER TABLE chunks ADD COLUMN page INTEGER`);
 const cardColumns = new Set(
 	(db.prepare(`PRAGMA table_info(space_cards)`).all() as { name: string }[]).map((c) => c.name)
 );

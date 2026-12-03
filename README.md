@@ -57,6 +57,11 @@ Open http://localhost:5180.
   SVGs are images too: they're rendered to a PNG in memory (resvg) for `CHAT_MODEL` to describe,
   and any text in them (title, desc, text labels) is added to the description. Their item page
   shows them as an image or as highlighted source.
+  PDFs: their text is extracted with `pdftotext` (poppler, which must be installed) and stored,
+  since unlike a text file's it exists nowhere else; each chunk records the page it starts on, so
+  search results and answers cite pages ("p. 14") and link to them (`/files/:id#page=14`). PDFs
+  with no text (scanned pages) fail with a note; there's no OCR. The item page shows the PDF in
+  the browser's viewer, with the indexed text page by page.
   Cards show large images (over ~300 KB) as small WebP thumbnails, made on first view with
   ImageMagick (`magick`, which must be installed) and kept in `data/thumbs/` (safe to delete);
   the item page shows the original.

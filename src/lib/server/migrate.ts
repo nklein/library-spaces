@@ -28,7 +28,7 @@ export function migrateStorage() {
 	const items = db
 		.prepare(
 			`SELECT id, file_path, sha256 FROM items
-			 WHERE file_path IS NOT NULL AND kind != 'image' AND content != ''`
+			 WHERE file_path IS NOT NULL AND kind NOT IN ('image', 'pdf') AND content != ''`
 		)
 		.all() as { id: number; file_path: string; sha256: string | null }[];
 	if (!items.length) return;

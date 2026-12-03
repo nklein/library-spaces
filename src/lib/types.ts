@@ -1,4 +1,4 @@
-export const KINDS = ['link', 'text', 'markdown', 'latex', 'code', 'image'] as const;
+export const KINDS = ['link', 'text', 'markdown', 'pdf', 'latex', 'code', 'image'] as const;
 export type ItemKind = (typeof KINDS)[number];
 
 export interface Item {
@@ -43,6 +43,8 @@ export interface SearchHit {
 	/** For exact matches: the file and the line numbers shown (1-based, inclusive). */
 	path?: string;
 	lines?: { start: number; end: number };
+	/** For PDFs: the pages the excerpt comes from (1-based, inclusive), instead of lines. */
+	pages?: { start: number; end: number };
 	/** Set when the excerpt may not match what was indexed (the file changed or is missing). */
 	note?: string;
 }

@@ -8,6 +8,8 @@
 	const item = $derived(data.item);
 	let tab = $state<'rendered' | 'source'>('rendered');
 	let svgTab = $state<'image' | 'source'>('image');
+	/** A PDF's extracted text, page by page: pdftotext ends each page with a form feed. */
+	const pdfPages = $derived(item.kind === 'pdf' ? item.content.replace(/\f$/, '').split('\f') : []);
 
 	/** Breadcrumbs for the folder the item appears in, like foo › bar. */
 	const crumbs = $derived(
@@ -114,6 +116,16 @@
 	{/if}
 	<h2>Description (indexed)</h2>
 	<p class="pre">{item.content}</p>
+{:else if item.kind === 'pdf'}
+	<!-- The browser's own PDF viewer. -->
+	<iframe class="pdf" src="/files/{item.id}" title={item.title}></iframe>
+	<details class="pages">
+		<summary>Text (indexed), {pdfPages.length} page{pdfPages.length === 1 ? '' : 's'}</summary>
+		{#each pdfPages as text, i (i)}
+			<h3 class="small muted"><a href="/files/{item.id}#page={i + 1}">Page {i + 1}</a></h3>
+			<p class="pre">{text}</p>
+		{/each}
+	</details>
 {:else if item.kind === 'latex'}
 	<div class="tabs">
 		<button class:secondary={tab !== 'rendered'} onclick={() => (tab = 'rendered')}>Math</button>
@@ -154,6 +166,8 @@
 	.full.svg { width: 100%; max-height: 75vh; object-fit: contain; background: #fff; padding: 1rem; }
 	.full { max-width: 100%; border-radius: var(--radius); border: 1px solid var(--border); }
 	.pre { white-space: pre-wrap; }
+	.pdf { width: 100%; height: 80vh; border: 1px solid var(--border); border-radius: var(--radius); }
+	.pages h3 { margin: 1.2rem 0 0.3rem; font-weight: 600; }
 	.tabs { display: flex; gap: 0.5rem; margin-bottom: 1rem; }
 	.math { display: flex; flex-direction: column; gap: 1rem; overflow-x: auto; }
 	.prose :global(img) { max-width: 100%; }

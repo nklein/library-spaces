@@ -21,8 +21,9 @@ export const load: PageServerLoad = async ({ params }) => {
 			location: found?.display ?? `data/files/${item.file_path}`,
 			inInbox: !!found?.inInbox
 		};
-		// Text files are shown as they are now; images keep their indexed description.
-		if (item.kind !== 'image') item.content = read?.text ?? '';
+		// Text files are shown as they are now; images keep their indexed description, PDFs their
+		// extracted text.
+		if (item.kind !== 'image' && item.kind !== 'pdf') item.content = read?.text ?? '';
 		// SVGs can be shown as an image or as their (highlighted) source.
 		else if (item.file_path.toLowerCase().endsWith('.svg') && read) svgSource = await highlight(read.text, 'xml');
 	}

@@ -69,6 +69,7 @@ interface ChunkRow {
 	text: string;
 	start: number | null;
 	end: number | null;
+	page: number | null;
 }
 
 /** Text of items' files, read once per search. Null if the file is gone. */
@@ -121,7 +122,7 @@ async function exactHits(terms: Terms, queryVec: Buffer, read: ReturnType<typeof
 		.map(([id]) => id);
 	let chunks = db
 		.prepare(
-			`SELECT c.id, c.item_id, i.kind, i.title, i.file_path, i.sha256, c.text, c.start, c.end
+			`SELECT c.id, c.item_id, i.kind, i.title, i.file_path, i.sha256, c.text, c.start, c.end, c.page
 			 FROM chunks c JOIN items i ON i.id = c.item_id
 			 WHERE c.id IN (${best.map(() => '?').join(',')})`
 		)
@@ -141,7 +142,8 @@ async function exactHits(terms: Terms, queryVec: Buffer, read: ReturnType<typeof
 		.all(queryVec, ...chunks.map((c) => BigInt(c.id))) as { chunk_id: number; d: number }[])
 		distance.set(Number(r.chunk_id), r.d);
 
-	// Matching lines per item (a file can have several matching chunks).
+	// Matching lines per file (a file can have several matching chunks), or per chunk when the
+	// chunk's text is stored (link pages, PDFs): then lines are counted within the chunk.
 	interface Source {
 		chunk: ChunkRow;
 		text: string;
@@ -150,7 +152,7 @@ async function exactHits(terms: Terms, queryVec: Buffer, read: ReturnType<typeof
 		hits: Map<number, number>; // line index -> score
 		distance: number;
 	}
-	const sources = new Map<number, Source>();
+	const sources = new Map<string, Source>();
 	const words = [...weight.keys()];
 	for (const chunk of chunks) {
 		let full = chunk.text;
@@ -165,11 +167,12 @@ async function exactHits(terms: Terms, queryVec: Buffer, read: ReturnType<typeof
 			from = chunk.start;
 			to = chunk.end;
 		}
+		const key = chunk.start !== null ? `item ${chunk.item_id}` : `chunk ${chunk.id}`;
 		const src =
-			sources.get(chunk.item_id) ??
+			sources.get(key) ??
 			({ chunk, text: full, lines: full.split('\n'), current, hits: new Map(), distance: Infinity } as Source);
 		src.distance = Math.min(src.distance, distance.get(chunk.id) ?? 1);
-		sources.set(chunk.item_id, src);
+		sources.set(key, src);
 		const starts = lineStarts(full);
 		const lower = full.toLowerCase();
 		for (const word of words) {
@@ -197,16 +200,22 @@ async function exactHits(terms: Terms, queryVec: Buffer, read: ReturnType<typeof
 				score = Math.max(score, src.hits.get(lines[i])!);
 			}
 			i++;
-			const text = src.lines
-				.slice(first, last + 1)
-				.map((l, k) => `${first + k + 1}| ${l.length > MAX_LINE ? l.slice(0, MAX_LINE) + '…' : l}`)
-				.join('\n');
+			// PDF lines are shown without numbers (which would count within the chunk), with pages.
+			const page = src.chunk.page;
+			const cut = (l: string) => (l.length > MAX_LINE ? l.slice(0, MAX_LINE) + '…' : l);
+			const shown = src.lines.slice(first, last + 1);
+			const text =
+				page === null
+					? shown.map((l, k) => `${first + k + 1}| ${cut(l)}`).join('\n')
+					: shown.map((l) => cut(l.replace(/\f/g, ''))).join('\n');
 			hits.push({
 				item_id: src.chunk.item_id,
 				kind: src.chunk.kind,
 				title: src.chunk.title,
 				path: src.chunk.file_path ?? undefined,
-				lines: { start: first + 1, end: last + 1 },
+				...(page === null
+					? { lines: { start: first + 1, end: last + 1 } }
+					: { pages: pagesOf(src.lines, page, first, last) }),
 				text,
 				distance: src.distance,
 				match: 'exact',
@@ -228,11 +237,23 @@ async function exactHits(terms: Terms, queryVec: Buffer, read: ReturnType<typeof
 	return out;
 }
 
+/** Form feeds in `s`: in PDF text, one ends each page. */
+const formFeeds = (s: string) => s.split('\f').length - 1;
+
+/**
+ * Pages of lines first..last of a PDF chunk starting on page `page`. A page's first line starts
+ * with the form feed that ended the page before.
+ */
+function pagesOf(lines: string[], page: number, first: number, last: number) {
+	const before = formFeeds(lines.slice(0, first + 1).join('\n'));
+	return { start: page + before, end: page + before + formFeeds(lines.slice(first + 1, last + 1).join('\n')) };
+}
+
 /** Chunks closest in meaning to the question. */
 async function meaningHits(queryVec: Buffer, k: number, read: ReturnType<typeof fileReader>): Promise<SearchHit[]> {
 	const rows = db
 		.prepare(
-			`SELECT c.item_id, i.kind, i.title, c.text, v.distance, c.start, c.end, i.file_path, i.sha256
+			`SELECT c.item_id, i.kind, i.title, c.text, v.distance, c.start, c.end, c.page, i.file_path, i.sha256
 			 FROM (SELECT chunk_id, distance FROM vec_chunks WHERE embedding MATCH ? AND k = ?) v
 			 JOIN chunks c ON c.id = v.chunk_id
 			 JOIN items i ON i.id = c.item_id
@@ -241,14 +262,21 @@ async function meaningHits(queryVec: Buffer, k: number, read: ReturnType<typeof 
 		.all(queryVec, k) as (Omit<SearchHit, 'match'> & {
 		start: number | null;
 		end: number | null;
+		page: number | null;
 		file_path: string | null;
 		sha256: string | null;
 	})[];
 
 	// Chunks of text files are ranges of the file: read them from the files themselves.
 	return Promise.all(
-		rows.map(async ({ start, end, file_path, sha256, ...row }): Promise<SearchHit> => {
+		rows.map(async ({ start, end, page, file_path, sha256, ...row }): Promise<SearchHit> => {
 			const hit: SearchHit = { ...row, match: 'meaning', path: file_path ?? undefined };
+			if (page !== null)
+				return {
+					...hit,
+					text: row.text.replace(/\f/g, ''),
+					pages: { start: page, end: page + formFeeds(row.text) }
+				};
 			if (start === null || end === null || !file_path) return hit;
 			const file = await read(file_path, sha256);
 			if (!file) return { ...hit, text: '', note: 'The file is missing.' };
@@ -278,15 +306,20 @@ const SYSTEM_PROMPT =
 	'Answer using only the numbered sources. Some are exact matches: lines from a file that contain ' +
 	'a term from the question, each line prefixed with its line number (like "124| code"). Others are ' +
 	'passages close in meaning. Cite sources like [1]. When asked where something is, give the file ' +
-	'path and line number. If the sources do not contain the answer, say so.';
+	'path and line number (or page, for PDFs). If the sources do not contain the answer, say so.';
 
 const NS_PER_SECOND = 1e9;
 
+/** "p. 4" or "pp. 4-5". */
+const pageLabel = (p: { start: number; end: number }) =>
+	p.start === p.end ? `p. ${p.start}` : `pp. ${p.start}-${p.end}`;
+
 function describe(s: SearchHit, i: number): string {
+	const at = s.pages ? pageLabel(s.pages) : `lines ${s.lines?.start}-${s.lines?.end}`;
 	const where =
 		s.match === 'exact'
-			? `${s.path ?? s.title}, lines ${s.lines?.start}-${s.lines?.end} (exact match)`
-			: `${s.path ?? s.title} (${s.kind})`;
+			? `${s.path ?? s.title}, ${at} (exact match)`
+			: `${s.path ?? s.title} (${s.kind}${s.pages ? `, ${pageLabel(s.pages)}` : ''})`;
 	return `[${i + 1}] ${where}\n${s.text}`;
 }
 

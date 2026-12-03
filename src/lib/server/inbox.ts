@@ -1,5 +1,5 @@
 import { watch, readdirSync, type FSWatcher, type Stats } from 'node:fs';
-import { lstat, mkdir, readdir, readlink, realpath, rename, rm, rmdir, stat, unlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readdir, readFile, readlink, realpath, rename, rm, rmdir, stat, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, extname, join, resolve, sep } from 'node:path';
 import { config } from './config';
 import { db, deleteItem, getItem, getItemByPath } from './db';
@@ -378,6 +378,28 @@ async function reindexUnhashed() {
 }
 
 /**
+ * PDFs used to fail as binary files; now their text is extracted. Their failure notes would stop
+ * them being tried again (the files haven't changed), so drop those notes and index the files.
+ * Only files still in data/files or the inbox: anything moved to data/failures is yours to put
+ * back. Runs at startup; cheap once there are no such notes.
+ */
+async function retryPdfFailures() {
+	const notes = (await readdir(paths.failures, { recursive: true }).catch(() => [] as string[])).filter((f) =>
+		f.toLowerCase().endsWith('.pdf.error')
+	);
+	for (const note of notes) {
+		const rel = note.slice(0, -'.error'.length).split(sep).join('/');
+		const text = await readFile(join(paths.failures, note), 'utf8').catch(() => '');
+		if (!text.includes('Unsupported binary file type')) continue;
+		const found = await locateFile(rel);
+		if (!found || getItemByPath(rel)) continue;
+		await clearFailureNote(rel);
+		console.log(`[inbox] retrying ${rel}: PDFs are supported now`);
+		await ingestOne(rel, found.abs);
+	}
+}
+
+/**
  * Bring back an item removed from the library: re-index it into the same item, so its places on
  * spaces and its folder are as they were. (For files, delete its exclude rule first.)
  */
@@ -427,6 +449,7 @@ export function startInbox() {
 	void removeExcluded().catch((e) => console.error('[inbox] removing excluded items failed:', e));
 	scheduleScan(0);
 	serialize(reindexUnhashed).catch((e) => console.error('[inbox] re-indexing failed:', e));
+	serialize(retryPdfFailures).catch((e) => console.error('[inbox] retrying PDFs failed:', e));
 }
 
 /**

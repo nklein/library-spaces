@@ -106,8 +106,14 @@
 					{#if numbered}<strong>[{i + 1}]</strong>{/if}
 					<span class="kind">{h.kind}</span>
 					<a href="/item/{h.item_id}" title={h.path}>{h.title}</a>
+					{#if h.pages}
+						<!-- The browser's PDF viewer opens at the page given after #page=. -->
+						<a class="small" href="/files/{h.item_id}#page={h.pages.start}" title="Open the PDF at this page">
+							{h.pages.start === h.pages.end ? `p. ${h.pages.start}` : `pp. ${h.pages.start}–${h.pages.end}`}
+						</a>
+					{/if}
 					{#if h.match === 'exact'}
-						<span class="muted small">lines {h.lines?.start}–{h.lines?.end}</span>
+						{#if h.lines}<span class="muted small">lines {h.lines.start}–{h.lines.end}</span>{/if}
 						<span class="score exact" title="Contains a term from your question">exact</span>
 					{:else}
 						<span class="muted score" title="Closeness in meaning (1 = same)">{(1 - h.distance).toFixed(3)}</span>

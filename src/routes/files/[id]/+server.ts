@@ -35,8 +35,12 @@ export const GET: RequestHandler = async ({ params, url, request }) => {
 		headers: {
 			'content-type': type,
 			...cache,
-			// Never let a stored file run script in this origin.
-			'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+			'x-content-type-options': 'nosniff',
+			// Never let a stored file run script in this origin. Browsers won't show PDFs under this
+			// policy, but their PDF viewers keep a PDF's own scripts away from the page's origin.
+			...(type === 'application/pdf'
+				? {}
+				: { 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox" })
 		}
 	});
 };

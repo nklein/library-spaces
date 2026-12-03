@@ -1,7 +1,9 @@
+import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { Resvg } from '@resvg/resvg-js';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { basename, dirname, extname } from 'node:path';
+import { promisify } from 'node:util';
 import { checkEmbedModel, db, ensureVectorTable, getItemByPath } from './db';
 import { describeImage, embed } from './ollama';
 import { locateFile, paths, within } from './paths';
@@ -24,10 +26,12 @@ const IMAGE_MIME: Record<string, string> = {
 };
 
 const SVG_MIME = 'image/svg+xml';
+const PDF_MIME = 'application/pdf';
 
 export function detectKind(filename: string, mime = ''): ItemKind {
 	const ext = extname(filename).toLowerCase();
 	if (mime.startsWith('image/') || ext in IMAGE_MIME || ext === '.svg') return 'image';
+	if (ext === '.pdf' || mime === PDF_MIME) return 'pdf';
 	if (ext === '.tex' || ext === '.sty' || ext === '.bib') return 'latex';
 	if (ext === '.md' || ext === '.markdown') return 'markdown';
 	if (CODE_EXTS.has(ext)) return 'code';
@@ -82,6 +86,8 @@ interface NewItem {
 	 * stored, not the text. Otherwise (links, image descriptions) the text is stored.
 	 */
 	fromFile?: boolean;
+	/** True for PDF text: form feeds in it end pages, and each chunk records the page it starts on. */
+	paged?: boolean;
 	source?: string;
 	mime?: string;
 	filePath?: string;
@@ -98,16 +104,17 @@ export async function addItem(item: NewItem, replaceId?: number): Promise<number
 	const ranges = chunkRanges(item.content);
 	const texts = ranges.map((r) => item.content.slice(r.start, r.end));
 	// EmbeddingGemma's document prompt format; harmless for other embedding models.
-	const vectors = await embed(texts.map((t) => `title: ${item.title} | text: ${t}`));
+	const vectors = await embed(texts.map((t) => `title: ${item.title} | text: ${t.replace(/\f/g, '')}`));
+	const pages = item.paged ? ranges.map((r) => pageAt(item.content, r.start)) : [];
 	ensureVectorTable(vectors[0].length);
 
 	const fields = [
 		item.kind, item.title, item.source ?? null, item.mime ?? null, item.filePath ?? null,
 		item.fromFile ? '' : item.content, item.sha256 ?? null,
-		item.content.slice(0, PREVIEW_CHARS)
+		item.content.slice(0, PREVIEW_CHARS).replace(/\f/g, '')
 	];
 	const insertChunk = db.prepare(
-		`INSERT INTO chunks (item_id, ord, text, start, end) VALUES (?, ?, ?, ?, ?)`
+		`INSERT INTO chunks (item_id, ord, text, start, end, page) VALUES (?, ?, ?, ?, ?, ?)`
 	);
 	const insertKeywords = db.prepare(`INSERT INTO chunks_fts (rowid, text) VALUES (?, ?)`);
 	const insertVec = db.prepare(`INSERT INTO vec_chunks (chunk_id, embedding) VALUES (?, ?)`);
@@ -134,8 +141,8 @@ export async function addItem(item: NewItem, replaceId?: number): Promise<number
 		}
 		ranges.forEach((r, i) => {
 			const { lastInsertRowid: chunkId } = item.fromFile
-				? insertChunk.run(itemId, i, '', r.start, r.end)
-				: insertChunk.run(itemId, i, texts[i], null, null);
+				? insertChunk.run(itemId, i, '', r.start, r.end, null)
+				: insertChunk.run(itemId, i, texts[i], null, null, pages[i] ?? null);
 			insertKeywords.run(chunkId, texts[i]);
 			// vec0 requires an integer key; better-sqlite3 sends plain numbers as REAL, so use BigInt.
 			insertVec.run(BigInt(chunkId), Buffer.from(new Float32Array(vectors[i]).buffer));
@@ -143,6 +150,40 @@ export async function addItem(item: NewItem, replaceId?: number): Promise<number
 		return itemId;
 	});
 	return tx();
+}
+
+/** The page of PDF text at `offset`: one more than the form feeds before it. */
+export function pageAt(text: string, offset: number): number {
+	let page = 1;
+	for (let i = text.indexOf('\f'); i !== -1 && i < offset; i = text.indexOf('\f', i + 1)) page++;
+	return page;
+}
+
+const run = promisify(execFile);
+
+/**
+ * A PDF's text, from poppler's pdftotext, in reading order. Pages end with a form feed (\f), kept
+ * so page numbers can be counted. The text is stored in the database: unlike a text file's, it
+ * exists nowhere else, and it's small next to the PDF.
+ */
+async function pdfText(absPath: string): Promise<string> {
+	let text: string;
+	try {
+		({ stdout: text } = await run('pdftotext', ['-enc', 'UTF-8', absPath, '-'], {
+			maxBuffer: 256 * 1024 * 1024,
+			timeout: 120_000
+		}));
+	} catch (e) {
+		// Not installed: worth retrying once it is, so not a failure of the file.
+		if ((e as NodeJS.ErrnoException).code === 'ENOENT')
+			throw new Error('pdftotext is not installed (it comes with poppler: brew install poppler).');
+		const why = String((e as { stderr?: string }).stderr ?? '').trim().split('\n')[0];
+		throw new UnsupportedFileError(`Not a readable PDF${why ? `: ${why}` : '.'}`);
+	}
+	text = text.replace(/\r\n?/g, '\n');
+	if (!text.replace(/\f/g, '').trim())
+		throw new UnsupportedFileError('No text in this PDF (scanned pages would need OCR, which is not supported).');
+	return text;
 }
 
 /** True if the bytes look binary (a NUL byte early on), which text decoding would mangle. */
@@ -175,6 +216,8 @@ export async function indexFile(relPath: string, absPath: string): Promise<Index
 		content = await describeSvg(bytes);
 	} else if (kind === 'image') {
 		content = await describeImage(bytes);
+	} else if (kind === 'pdf') {
+		content = await pdfText(absPath);
 	} else {
 		if (looksBinary(bytes))
 			throw new UnsupportedFileError(`Unsupported binary file type "${ext || '(none)'}".`);
@@ -188,7 +231,8 @@ export async function indexFile(relPath: string, absPath: string): Promise<Index
 
 	const itemId = await addItem(
 		{
-			kind, title, content, fromFile: kind !== 'image', mime: ext === '.svg' ? SVG_MIME : IMAGE_MIME[ext], filePath: relPath,
+			kind, title, content, fromFile: kind !== 'image' && kind !== 'pdf', paged: kind === 'pdf',
+			mime: ext === '.svg' ? SVG_MIME : kind === 'pdf' ? PDF_MIME : IMAGE_MIME[ext], filePath: relPath,
 			sha256: hash
 		},
 		existing?.id
@@ -292,6 +336,20 @@ export async function ingestLink(url: string): Promise<number> {
 			kind: 'image', title: name, content, source: url, mime: type, filePath: relPath,
 			sha256: sha256(bytes)
 		});
+	}
+
+	if (type.startsWith(PDF_MIME)) {
+		// Like images: saved under data/files/downloads/ and indexed as a file.
+		const bytes = new Uint8Array(await res.arrayBuffer());
+		let name = basename(new URL(url).pathname) || 'document';
+		if (!name.toLowerCase().endsWith('.pdf')) name += '.pdf';
+		const relPath = `downloads/${Date.now()}-${name}`;
+		const abs = within(paths.files, relPath);
+		await mkdir(dirname(abs), { recursive: true });
+		await writeFile(abs, bytes);
+		const { itemId } = await indexFile(relPath, abs);
+		db.prepare(`UPDATE items SET source = ? WHERE id = ?`).run(url, itemId);
+		return itemId;
 	}
 
 	const body = await res.text();
