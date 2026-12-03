@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { applyAction, enhance, type SubmitFunction } from '$app/forms';
 	import { afterNavigate } from '$app/navigation';
-	import { folderOf } from '#lib/browse.ts';
+	import { coverSrc, folderOf } from '#lib/browse.ts';
 	import type { PageProps } from './$types';
 
 	let { data, form }: PageProps = $props();
@@ -208,6 +208,19 @@
 {:else if item.kind === 'code'}
 	{@html data.rendered.html}
 {:else if item.kind === 'markdown'}
+	{#if item.cover || data.rendered.front?.length}
+		<!-- Front matter. The page is /item/<id>/, so the cover's relative path resolves beside the file. -->
+		<section class="front card">
+			{#if item.cover}
+				<img class="cover" src={coverSrc(item, false)} alt="Cover of {item.title}" referrerpolicy="no-referrer" />
+			{/if}
+			{#if data.rendered.front?.length}
+				<dl>
+					{#each data.rendered.front as f (f.key)}<dt>{f.key}</dt><dd>{f.value}</dd>{/each}
+				</dl>
+			{/if}
+		</section>
+	{/if}
 	<article class="card prose">{@html data.rendered.html}</article>
 {:else if data.page}
 	{#await data.page.refused}
@@ -253,6 +266,11 @@
 	.full { max-width: 100%; border-radius: var(--radius); border: 1px solid var(--border); }
 	.pre { white-space: pre-wrap; }
 	.pdf { width: 100%; height: 80vh; border: 1px solid var(--border); border-radius: var(--radius); }
+	.front { display: flex; gap: 1.25rem; align-items: flex-start; margin-bottom: 1rem; }
+	.front .cover { max-width: 180px; max-height: 270px; border-radius: 4px; object-fit: contain; }
+	.front dl { display: grid; grid-template-columns: max-content 1fr; gap: 0.3rem 1rem; margin: 0; font-size: 0.9rem; }
+	.front dt { color: var(--muted); }
+	.front dd { margin: 0; overflow-wrap: anywhere; }
 	.page-frame { display: block; width: 100%; height: 75vh; border: 1px solid var(--border); border-radius: var(--radius); background: #fff; }
 	.page-frame.waiting { background: var(--surface); }
 	.pages h3 { margin: 1.2rem 0 0.3rem; font-weight: 600; }

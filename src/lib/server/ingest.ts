@@ -8,6 +8,7 @@ import { checkEmbedModel, db, ensureVectorTable, getItemByPath } from './db';
 import { describeImage, embed } from './ollama';
 import { locateFile, paths, within } from './paths';
 import type { ItemKind } from '#lib/types.ts';
+import { coverPath, frontSnippet, frontText, parseFrontMatter } from './frontmatter';
 
 /** A problem with the file itself; retrying won't help, so it goes to data/failures. */
 export class UnsupportedFileError extends Error {}
@@ -93,6 +94,10 @@ interface NewItem {
 	filePath?: string;
 	sha256?: string;
 	tags?: string;
+	/** What cards show, if not the start of `content` (e.g. Markdown front matter tidied). */
+	preview?: string;
+	/** An image for the item's card, relative to its file's folder (Markdown front matter). */
+	cover?: string | null;
 }
 
 /**
@@ -111,7 +116,7 @@ export async function addItem(item: NewItem, replaceId?: number): Promise<number
 	const fields = [
 		item.kind, item.title, item.source ?? null, item.mime ?? null, item.filePath ?? null,
 		item.fromFile ? '' : item.content, item.sha256 ?? null,
-		item.content.slice(0, PREVIEW_CHARS).replace(/\f/g, '')
+		(item.preview ?? item.content.slice(0, PREVIEW_CHARS)).replace(/\f/g, ''), item.cover ?? null
 	];
 	const insertChunk = db.prepare(
 		`INSERT INTO chunks (item_id, ord, text, start, end, page) VALUES (?, ?, ?, ?, ?, ?)`
@@ -128,15 +133,15 @@ export async function addItem(item: NewItem, replaceId?: number): Promise<number
 			db.prepare(`DELETE FROM chunks WHERE item_id = ?`).run(replaceId);
 			db.prepare(
 				`UPDATE items SET kind = ?, title = ?, source = ?, mime = ?, file_path = ?, content = ?,
-				 sha256 = ?, preview = ?, indexed_at = datetime('now'), removed_at = NULL, unindexed = NULL
+				 sha256 = ?, preview = ?, cover = ?, indexed_at = datetime('now'), removed_at = NULL, unindexed = NULL
 				 WHERE id = ?`
 			).run(...fields, replaceId);
 			itemId = replaceId;
 		} else {
 			itemId = Number(
 				db.prepare(
-					`INSERT INTO items (kind, title, source, mime, file_path, content, sha256, preview, tags, indexed_at)
-					 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))`
+					`INSERT INTO items (kind, title, source, mime, file_path, content, sha256, preview, cover, tags, indexed_at)
+					 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))`
 				).run(...fields, item.tags ?? '').lastInsertRowid
 			);
 		}
@@ -235,11 +240,26 @@ export async function indexFile(relPath: string, absPath: string, replaceId?: nu
 		{
 			kind, title, content, fromFile: kind !== 'image' && kind !== 'pdf', paged: kind === 'pdf',
 			mime: ext === '.svg' ? SVG_MIME : kind === 'pdf' ? PDF_MIME : IMAGE_MIME[ext], filePath: relPath,
-			sha256: hash
+			sha256: hash,
+			...(kind === 'markdown' ? frontMatterFields(content, title) : {})
 		},
 		existing?.id ?? replaceId
 	);
 	return { itemId, changed: true };
+}
+
+/**
+ * What a Markdown file's front matter says about its item: `title` names it, `cover` is an image
+ * for its card, and without a cover the card's excerpt starts with the other fields.
+ */
+export function frontMatterFields(content: string, fileName: string): { title: string; cover: string | null; preview?: string } {
+	const fm = parseFrontMatter(content);
+	if (!fm) return { title: fileName, cover: null };
+	return {
+		title: frontText(fm.data.title).trim() || fileName,
+		cover: coverPath(fm.data.cover),
+		preview: frontSnippet(fm, PREVIEW_CHARS)
+	};
 }
 
 /**

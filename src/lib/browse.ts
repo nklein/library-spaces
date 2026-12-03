@@ -85,3 +85,13 @@ export function subfolderOf(item: Item, dir: string): string {
 /** Breadcrumbs for a folder path: [{name: 'a', dir: 'a'}, {name: 'b', dir: 'a/b'}]. */
 export const crumbsFor = (dir: string) =>
 	dir ? dir.split('/').map((name, i, all) => ({ name, dir: all.slice(0, i + 1).join('/') })) : [];
+
+/** Whether an item's cover is a URL elsewhere rather than a file beside the item's. */
+export const coverIsUrl = (cover: string) => /^https?:\/\//i.test(cover);
+
+/** Where to load an item's cover from; `thumb` asks for a small copy of a file beside the item. */
+export function coverSrc(item: Pick<Item, 'id' | 'cover'>, thumb: boolean): string {
+	const cover = item.cover ?? '';
+	if (coverIsUrl(cover)) return cover;
+	return `/item/${item.id}/${cover.split('/').map(encodeURIComponent).join('/')}${thumb ? '?thumb' : ''}`;
+}

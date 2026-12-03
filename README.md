@@ -95,6 +95,17 @@ Open http://localhost:5180.
   panel on a space can put a folder itself on the space as a card; double-click it to open the
   folder. Items whose files can't be found (say a linked folder was removed) are hidden and not
   counted, but stay indexed and on their spaces, and come back when the files do.
+- **Front matter**: a Markdown file may start with a YAML block between `---` lines. Simple YAML
+  only (`key: value`, quoted values, `[a, b]` and `- item` lists). `title` names the item instead
+  of its file name; `cover` is an image, relative to the file and inside its folder, shown on the
+  item's card (as a thumbnail) instead of its excerpt; it may also be an http(s) URL, e.g. an Open
+  Library cover (`https://covers.openlibrary.org/b/id/<cover id>-M.jpg?default=false`: lookups by
+  cover ID aren't rate-limited, by ISBN they are, and `default=false` makes a missing cover fail so
+  the card shows the excerpt instead). Without a cover, the card's excerpt starts
+  with the other fields, a line each. On the item page the fields are a table above the body.
+  The front matter is indexed with the rest of the file, so its fields can be searched. Cover
+  images are indexed as images like any others unless a rule excludes them (e.g.
+  `exclude regex ^books/images/`); they're served either way.
 - **Item** (`/item/:id/`): folder breadcrumbs and per-type rendering of the file as it is now. Code via Shiki, LaTeX display
   math via KaTeX (plus highlighted source), Markdown via marked, images inline. A link shows its
   page in a sandboxed frame, with the indexed text below, unless the site refuses to be framed

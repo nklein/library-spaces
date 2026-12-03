@@ -187,7 +187,9 @@ async function adoptMoved(rel: string, abs: string, st: Stats): Promise<boolean>
 	for (const item of candidates) {
 		if (await locateFile(item.file_path!)) continue; // still there: this is a copy
 		const name = basename(rel);
-		db.prepare(`UPDATE items SET file_path = ?, title = ?, kind = ? WHERE id = ?`).run(rel, name, detectKind(name), item.id);
+		// The title follows the file name, unless it came from somewhere else (front matter).
+		const title = item.title === basename(item.file_path!) ? name : item.title;
+		db.prepare(`UPDATE items SET file_path = ?, title = ?, kind = ? WHERE id = ?`).run(rel, title, detectKind(name), item.id);
 		stamp(item.id, st);
 		await clearFailureNote(rel);
 		record({ path: rel, status: 'moved', itemId: item.id, message: `from ${item.file_path}` });

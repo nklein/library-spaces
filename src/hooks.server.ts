@@ -1,7 +1,7 @@
 import { building } from '$app/env';
 import type { ServerInit } from '@sveltejs/kit/hooks';
 import { startSync } from '#lib/server/sync.ts';
-import { buildKeywordIndex, markSvgsForReindex, migrateStorage, updateTextKinds } from '#lib/server/migrate.ts';
+import { applyFrontMatter, buildKeywordIndex, markSvgsForReindex, migrateStorage, updateTextKinds } from '#lib/server/migrate.ts';
 
 /** Runs once, before the server answers its first request. */
 export const init: ServerInit = () => {
@@ -10,5 +10,6 @@ export const init: ServerInit = () => {
 	buildKeywordIndex();
 	markSvgsForReindex();
 	updateTextKinds();
+	applyFrontMatter();
 	startSync();
 };

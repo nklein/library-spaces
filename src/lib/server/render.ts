@@ -3,6 +3,7 @@ import { marked } from 'marked';
 import { bundledLanguages, codeToHtml } from 'shiki';
 import { extname } from 'node:path';
 import type { Item } from '#lib/types.ts';
+import { frontText, parseFrontMatter } from './frontmatter';
 
 const EXT_LANG: Record<string, string> = {
 	'.py': 'python', '.rb': 'ruby', '.rs': 'rust', '.sh': 'bash', '.zsh': 'bash', '.yml': 'yaml',
@@ -45,6 +46,8 @@ export function renderLatexMath(src: string): string[] {
 export interface Rendered {
 	html?: string;
 	math?: string[];
+	/** Markdown front matter, field by field (title and cover are shown otherwise). */
+	front?: { key: string; value: string }[];
 }
 
 /** Server-side rendering for the detail view. Markdown is trusted: it comes from your own files. */
@@ -57,8 +60,15 @@ export async function renderItem(item: Item): Promise<Rendered> {
 				math: renderLatexMath(item.content),
 				html: await highlight(item.content, langFor(item.file_path ?? item.source ?? 'x.tex'))
 			};
-		case 'markdown':
-			return { html: await marked.parse(item.content) };
+		case 'markdown': {
+			// Front matter isn't Markdown: it's shown as a table of fields, above the body.
+			const fm = parseFrontMatter(item.content);
+			if (!fm) return { html: await marked.parse(item.content) };
+			const front = Object.entries(fm.data)
+				.filter(([k, v]) => k !== 'title' && k !== 'cover' && frontText(v))
+				.map(([key, v]) => ({ key, value: frontText(v) }));
+			return { html: await marked.parse(fm.body), front };
+		}
 		default:
 			return {};
 	}

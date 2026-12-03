@@ -38,6 +38,11 @@ export interface Item {
 	/** The file's size and modification time (ms) when last indexed or checked. */
 	file_size?: number | null;
 	file_mtime?: number | null;
+	/**
+	 * An image shown on the item's card instead of its excerpt: a Markdown file's front matter
+	 * `cover`, relative to the file's folder, served from /item/<id>/<cover>.
+	 */
+	cover?: string | null;
 }
 
 /** Whether a file-backed item's file still matches what was indexed. */

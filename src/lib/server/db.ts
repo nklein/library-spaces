@@ -87,6 +87,8 @@ if (!itemColumns.has('unindexed')) db.exec(`ALTER TABLE items ADD COLUMN unindex
 // taken as unchanged without reading it (see syncFile in sync.ts).
 if (!itemColumns.has('file_size')) db.exec(`ALTER TABLE items ADD COLUMN file_size INTEGER`);
 if (!itemColumns.has('file_mtime')) db.exec(`ALTER TABLE items ADD COLUMN file_mtime REAL`);
+// A Markdown file's cover image (see Item.cover in types.ts).
+if (!itemColumns.has('cover')) db.exec(`ALTER TABLE items ADD COLUMN cover TEXT`);
 const chunkColumns = new Set(
 	(db.prepare(`PRAGMA table_info(chunks)`).all() as { name: string }[]).map((c) => c.name)
 );
@@ -179,7 +181,7 @@ export function hasVectorTable() {
 
 export function listItems(kind?: ItemKind): Item[] {
 	// `content` here is only the preview; getItem has the stored text, if any.
-	const sql = `SELECT id, kind, title, source, mime, file_path, folder,
+	const sql = `SELECT id, kind, title, source, mime, file_path, folder, cover,
 		coalesce(preview, substr(content, 1, 400)) AS content, tags, created_at
 		FROM items WHERE removed_at IS NULL ${kind ? 'AND kind = ?' : ''} ORDER BY created_at DESC, id DESC`;
 	return (kind ? db.prepare(sql).all(kind) : db.prepare(sql).all()) as Item[];
