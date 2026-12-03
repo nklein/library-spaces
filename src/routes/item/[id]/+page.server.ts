@@ -8,7 +8,29 @@ import { excludeExactPath } from '#lib/server/rules.ts';
 import type { FileStatus } from '#lib/types.ts';
 import type { Actions, PageServerLoad } from './$types';
 
-export const load: PageServerLoad = async ({ params }) => {
+/**
+ * Why a page can't be shown in a frame here, or null if it can (or we can't tell: the frame then
+ * shows whatever the browser makes of it). Many sites forbid framing with X-Frame-Options or a
+ * frame-ancestors policy, and the browser would show an empty frame or an error page.
+ */
+async function framingRefused(url: string): Promise<string | null> {
+	try {
+		const res = await fetch(url, { signal: AbortSignal.timeout(4000), redirect: 'follow' });
+		void res.body?.cancel();
+		const refused = "the site doesn't allow its pages to be shown inside other sites";
+		if (/deny|sameorigin/i.test(res.headers.get('x-frame-options') ?? '')) return refused;
+		const ancestors = (res.headers.get('content-security-policy') ?? '')
+			.split(';')
+			.map((d) => d.trim().split(/\s+/))
+			.find((d) => d[0]?.toLowerCase() === 'frame-ancestors');
+		if (ancestors && !ancestors.slice(1).includes('*')) return refused;
+		return null;
+	} catch {
+		return null;
+	}
+}
+
+export const load: PageServerLoad = async ({ params, url }) => {
 	const item = getItem(Number(params.id));
 	if (!item) error(404, 'Not found');
 	// A folder item (a folder card on a space) opens the folder.
@@ -30,8 +52,16 @@ export const load: PageServerLoad = async ({ params }) => {
 	}
 	// Links and notes can be shown in any folder (their files, if any, stay where they are).
 	const movable = !item.file_path || item.file_path.startsWith('notes/');
+	// A link's page is shown in a frame, unless the site refuses (checked while the page streams in).
+	const page = item.kind === 'link' && !item.file_path && item.source?.startsWith('http') ? item.source : null;
 	return {
 		item,
+		page: page && {
+			refused: framingRefused(page),
+			// A page from this app itself mustn't run as its own origin in the frame (it could reach
+			// out of the sandbox); other sites run as themselves, in their own origin.
+			sandbox: `allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox${new URL(page).origin === url.origin ? '' : ' allow-same-origin'}`
+		},
 		rendered: await renderItem(item),
 		svgSource,
 		fileStatus: file?.status ?? null,
@@ -57,12 +87,20 @@ export const actions: Actions = {
 		const title = String((await request.formData()).get('title') ?? '').trim();
 		db.prepare(`UPDATE items SET title = ? WHERE id = ?`).run(title || item.source, item.id);
 	},
-	/** Try a link that couldn't be fetched again (say the password protection is gone). */
+	/**
+	 * Fetch a link's page again and re-index it into the same item. Its name is kept (unless it
+	 * was never fetched and is still just the URL). An indexed link whose page can't be fetched now
+	 * keeps its text.
+	 */
 	refetch: async ({ params }) => {
 		const item = getItem(Number(params.id));
-		if (!item?.unindexed || !item.source) return fail(400, { error: 'Nothing to fetch again.' });
+		if (item?.kind !== 'link' || item.file_path || !item.source) return fail(400, { error: 'Nothing to fetch again.' });
 		try {
-			await ingestLink(item.source, { title: item.title !== item.source ? item.title : undefined, replaceId: item.id });
+			await ingestLink(item.source, {
+				title: item.title !== item.source ? item.title : undefined,
+				replaceId: item.id,
+				keep: !item.unindexed
+			});
 		} catch (e) {
 			return fail(500, { error: e instanceof Error ? e.message : String(e) });
 		}

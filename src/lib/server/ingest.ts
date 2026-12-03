@@ -323,19 +323,27 @@ function htmlToText(html: string): { title: string; text: string } {
  * Add a link. `title` is a name to use instead of the page's own title (or the URL).
  * `replaceId` fetches again into that item: a link that couldn't be fetched before.
  * A page that can't be fetched (it needs a password, the site is down) still becomes an item, so
- * it can have a card, but with nothing in the index; see addUnindexedLink.
+ * it can have a card, but with nothing in the index; see addUnindexedLink. With `keep` (re-indexing
+ * a link that is indexed), a page that can't be fetched is an error instead, and the item is left
+ * as it was.
  */
-export async function ingestLink(url: string, { title: name, replaceId }: { title?: string; replaceId?: number } = {}): Promise<number> {
+export async function ingestLink(
+	url: string,
+	{ title: name, replaceId, keep }: { title?: string; replaceId?: number; keep?: boolean } = {}
+): Promise<number> {
 	checkEmbedModel();
+	const unfetched = (why: string) => {
+		if (keep) throw new Error(`Couldn't fetch the page: ${why}. The text indexed before is kept.`);
+		return addUnindexedLink(url, name, why, replaceId);
+	};
 	let res: Response;
 	try {
 		res = await fetch(url, { signal: AbortSignal.timeout(15000), redirect: 'follow' });
 	} catch (e) {
 		const err = e as Error & { cause?: { code?: string } };
-		const why = err.name === 'TimeoutError' ? 'timed out' : `couldn't reach it (${err.cause?.code ?? err.message})`;
-		return addUnindexedLink(url, name, why, replaceId);
+		return unfetched(err.name === 'TimeoutError' ? 'timed out' : `couldn't reach it (${err.cause?.code ?? err.message})`);
 	}
-	if (!res.ok) return addUnindexedLink(url, name, `${res.status} ${res.statusText}`.trim(), replaceId);
+	if (!res.ok) return unfetched(`${res.status} ${res.statusText}`.trim());
 	const type = res.headers.get('content-type') ?? '';
 
 	if (type.startsWith('image/')) {

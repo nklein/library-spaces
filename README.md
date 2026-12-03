@@ -96,7 +96,10 @@ Open http://localhost:5180.
   folder. Items whose files can't be found (say a linked folder was removed) are hidden and not
   counted, but stay indexed and on their spaces, and come back when the files do.
 - **Item** (`/item/:id`): folder breadcrumbs and per-type rendering of the file as it is now. Code via Shiki, LaTeX display
-  math via KaTeX (plus highlighted source), Markdown via marked, images inline. "Remove from
+  math via KaTeX (plus highlighted source), Markdown via marked, images inline. A link shows its
+  page in a sandboxed frame, with the indexed text below, unless the site refuses to be framed
+  (X-Frame-Options or frame-ancestors; the page then links to it instead); Re-index fetches it
+  again, keeping its name, and keeps the old text if the page can't be fetched. "Remove from
   library" removes the item from the index and adds an exclude rule; its file stays in `data/files/`.
 - **Search & ask** (`/search`): hybrid retrieval. Passages close in meaning come from the
   embeddings (nearest neighbours over chunks). Exact terms in the question (`backticked`, "quoted",

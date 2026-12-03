@@ -93,6 +93,24 @@
 		{:else if data.fileStatus === 'missing'}
 			<p class="notice small error">The file is no longer at <code>{data.file?.location}</code>.</p>
 		{/if}
+		{#if data.page && !item.unindexed && !item.removed_at}
+			<form
+				method="POST"
+				action="?/refetch"
+				class="notice small"
+				use:enhance={() => {
+					refetching = true;
+					return async ({ update }) => {
+						await update();
+						refetching = false;
+					};
+				}}
+			>
+				<button class="secondary" disabled={refetching} title="Fetch the page again and re-index its text">
+					{refetching ? 'Fetching…' : 'Re-index'}
+				</button>
+			</form>
+		{/if}
 		{#if item.unindexed}
 			<form
 				method="POST"
@@ -191,13 +209,33 @@
 	{@html data.rendered.html}
 {:else if item.kind === 'markdown'}
 	<article class="card prose">{@html data.rendered.html}</article>
+{:else if data.page}
+	{#await data.page.refused}
+		<div class="page-frame waiting"></div>
+	{:then refused}
+		{#if refused}
+			<p class="notice small muted">
+				The page can't be shown here: {refused}.
+				<a href={item.source} target="_blank" rel="noopener noreferrer">Open it in a new tab</a>.
+			</p>
+		{:else}
+			<iframe class="page-frame" src={item.source} title={item.title}
+				sandbox={data.page.sandbox} referrerpolicy="no-referrer"></iframe>
+		{/if}
+	{/await}
+	{#if item.content}
+		<details class="pages">
+			<summary>Text (indexed)</summary>
+			<p class="pre">{item.content}</p>
+		</details>
+	{/if}
 {:else if item.content}
 	<article class="card pre">{item.content}</article>
 {/if}
 
 <style>
 	.head { display: flex; justify-content: space-between; gap: 1rem; align-items: flex-start; margin-bottom: 1rem; }
-	.head > div { min-width: 0; overflow-wrap: anywhere; }
+	.head > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 	.crumbs { display: flex; gap: 0.4rem; flex-wrap: wrap; margin-bottom: 0.5rem; }
 	.move { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; margin: 0.5rem 0; }
 	.move input { width: auto; flex: 0 1 18rem; padding: 0.3rem 0.5rem; }
@@ -215,6 +253,8 @@
 	.full { max-width: 100%; border-radius: var(--radius); border: 1px solid var(--border); }
 	.pre { white-space: pre-wrap; }
 	.pdf { width: 100%; height: 80vh; border: 1px solid var(--border); border-radius: var(--radius); }
+	.page-frame { display: block; width: 100%; height: 75vh; border: 1px solid var(--border); border-radius: var(--radius); background: #fff; }
+	.page-frame.waiting { background: var(--surface); }
 	.pages h3 { margin: 1.2rem 0 0.3rem; font-weight: 600; }
 	.tabs { display: flex; gap: 0.5rem; margin-bottom: 1rem; }
 	.math { display: flex; flex-direction: column; gap: 1rem; overflow-x: auto; }
