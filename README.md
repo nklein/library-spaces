@@ -44,7 +44,10 @@ Open http://localhost:5180.
     path is included or excluded. "Remove from library" adds an exact-path exclude rule and
     takes the item out of the index, but keeps it (with its places on spaces, arrows and folder);
     the Rules page lists removed items with a Restore button, which deletes the rule and indexes
-    the item again into the same item. Deleting the rule by hand restores it too.
+    the item again into the same item. Deleting the rule by hand restores it too. Delete drops a
+    removed item for good (with its places on spaces) along with its file and rule. Files in
+    symlinked folders are never deleted; for them the button is Forget, which drops the item but
+    keeps the rule, with a "Forgotten" comment, so the file stays excluded but leaves the list.
 - **Add** (`/add`): shows inbox activity. Uploads go through `data/inbox/` with the same rules.
   Pasted text is saved as a file in `data/files/notes/` and indexed like any other file. Links are
   fetched and indexed directly (downloaded images go to `data/files/downloads/`).

@@ -221,6 +221,20 @@ export async function unexcludeExactPath(relPath: string): Promise<boolean> {
 	return true;
 }
 
+/**
+ * Keep `relPath` excluded but take it off the Rules page's removed list: the "Removed from
+ * library" comment above its rule becomes a "Forgotten" one, which removedPaths doesn't match.
+ */
+export async function forgetRemovedPath(relPath: string): Promise<void> {
+	const lines = current.text.split('\n');
+	const at = lines.findIndex((l) => l.trim() === exactRule(relPath));
+	const m = lines[at - 1]?.trim().match(/^# Removed from library\s*(.*)$/);
+	if (at < 0 || !m) return;
+	const today = new Date().toISOString().slice(0, 10);
+	lines[at - 1] = `# Forgotten ${today} (removed from library${m[1] ? ` ${m[1]}` : ''})`;
+	await saveRules(lines.join('\n'));
+}
+
 export async function excludeExactPath(relPath: string, why: string) {
 	const text = current.text.endsWith('\n') ? current.text : current.text + '\n';
 	await saveRules(`${text}\n# ${why}\n${exactRule(relPath)}\n`);

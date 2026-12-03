@@ -1,6 +1,6 @@
 import { statSync } from 'node:fs';
-import { stat } from 'node:fs/promises';
-import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { lstat, realpath, stat } from 'node:fs/promises';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { config } from './config';
 
 const root = resolve(config.dataDir);
@@ -56,4 +56,18 @@ export function locateFileSync(rel: string): string | null {
 		if (statSync(abs, { throwIfNoEntry: false })?.isFile()) return abs;
 	}
 	return null;
+}
+
+/**
+ * The absolute path of `rel` in data/files if the library owns that file and may delete it: a
+ * plain file (not a symlink) whose folder really is inside data/files, not reached through a
+ * symlink into another repository. Otherwise null.
+ */
+export async function ownedFile(rel: string): Promise<string | null> {
+	const abs = within(paths.files, rel);
+	if (!(await lstat(abs).catch(() => null))?.isFile()) return null;
+	const [root, dir] = await Promise.all([realpath(paths.files), realpath(dirname(abs))]).catch(() => []);
+	if (!root || !dir) return null;
+	const back = relative(root, dir);
+	return back.startsWith('..') || isAbsolute(back) ? null : abs;
 }

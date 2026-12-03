@@ -61,6 +61,12 @@ async function make(itemId: number, abs: string, out: string, name: string): Pro
 		if (f.startsWith(`${itemId}-`) && f !== name) await unlink(join(paths.thumbs, f)).catch(() => {});
 }
 
+/** Delete an item's thumbnails, when the item itself is deleted (its id may be reused). */
+export async function dropThumbnails(itemId: number): Promise<void> {
+	const files = await readdir(paths.thumbs).catch(() => [] as string[]);
+	for (const f of files) if (f.startsWith(`${itemId}-`)) await unlink(join(paths.thumbs, f)).catch(() => {});
+}
+
 let running = 0;
 const waiting: (() => void)[] = [];
 

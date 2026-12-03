@@ -1,9 +1,11 @@
 import { fail } from '@sveltejs/kit';
+import { unlink } from 'node:fs/promises';
 import { basename } from 'node:path';
-import { db, getItem, getItemByPath, listRemovedItems } from '#lib/server/db.ts';
+import { db, deleteItem, getItem, getItemByPath, listRemovedItems } from '#lib/server/db.ts';
 import { inboxStatus, reconcileNow, restoreRemoved } from '#lib/server/inbox.ts';
 import {
 	explain,
+	forgetRemovedPath,
 	parseRules,
 	removedPaths,
 	rules,
@@ -11,13 +13,15 @@ import {
 	saveRules,
 	unexcludeExactPath
 } from '#lib/server/rules.ts';
+import { ownedFile } from '#lib/server/paths.ts';
+import { dropThumbnails } from '#lib/server/thumbs.ts';
 import type { Actions, PageServerLoad } from './$types';
 
 /**
  * What "Remove from library" took out: removed items (kept, so they come back to their places
  * on spaces), plus removal rules from before items were kept, which come back as new items.
  */
-function removedList() {
+async function removedList() {
 	const kept = listRemovedItems().map((i) => ({
 		key: `id:${i.id}`,
 		id: i.id as number | null,
@@ -38,13 +42,17 @@ function removedList() {
 			date: r.date,
 			kept: false
 		}));
-	return [...kept, ...older];
+	// Owned: the library holds all of it (a link, or a file of its own), so the button is Delete.
+	// Only a file in a linked folder gets Forget (see ownedFile).
+	return Promise.all(
+		[...kept, ...older].map(async (r) => ({ ...r, owned: !r.path || (await ownedFile(r.path)) !== null }))
+	);
 }
 
-export const load: PageServerLoad = () => ({
+export const load: PageServerLoad = async () => ({
 	rules: rulesStatus(),
 	reconcile: inboxStatus().reconcile,
-	removed: removedList()
+	removed: await removedList()
 });
 
 /** Items that these rules would remove from the index, with the rule responsible. */
@@ -112,6 +120,40 @@ export const actions: Actions = {
 			if (itemId === undefined) return failed("It's included again but couldn't be indexed; see the Add page.");
 		}
 		return { action: 'restore' as const, key, restored: item?.title ?? basename(path!), itemId };
+	},
+	/**
+	 * Drop a removed item for good: its row goes, and with it its cards, arrows and folder. A file
+	 * the library owns is deleted, and then its exclude rule too. A file in a linked folder (another
+	 * repository) is never touched: its rule stays so it isn't indexed again, and only the rule's
+	 * comment changes, which takes it off this list.
+	 */
+	forget: async ({ request }) => {
+		const key = String((await request.formData()).get('key') ?? '');
+		const item = key.startsWith('id:') ? getItem(Number(key.slice(3))) : undefined;
+		const path = item ? item.file_path : key.startsWith('path:') ? key.slice(5) : null;
+		if (item && !item.removed_at)
+			return fail(400, { action: 'forget' as const, key, error: "It's back in the library; remove it first." });
+		if (!item && !path) return fail(400, { action: 'forget' as const, key, error: 'Nothing to forget.' });
+		let deleted = !path; // a link has no file: it's all in the library
+		if (path) {
+			const abs = await ownedFile(path);
+			if (abs) {
+				try {
+					await unlink(abs);
+					deleted = true;
+				} catch (e) {
+					return fail(500, { action: 'forget' as const, key, error: `Couldn't delete the file: ${(e as Error).message}` });
+				}
+			}
+			// With the file gone its rule has nothing left to exclude.
+			if (deleted) await unexcludeExactPath(path);
+			else await forgetRemovedPath(path);
+		}
+		if (item) {
+			deleteItem(item.id);
+			await dropThumbnails(item.id);
+		}
+		return { action: 'forget' as const, key, forgotten: item?.title ?? basename(path!), deleted };
 	},
 	rescan: async () => {
 		void reconcileNow();
