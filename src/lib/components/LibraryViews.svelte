@@ -55,11 +55,11 @@
 </script>
 
 {#snippet card(item: Item)}
-	<ItemCard {item} href="/item/{item.id}" folder={data.flat ? subfolderOf(item) : ''} />
+	<ItemCard {item} href="/item/{item.id}/" folder={data.flat ? subfolderOf(item) : ''} />
 {/snippet}
 
 {#snippet row(item: Item)}
-	<a class="row" href="/item/{item.id}">
+	<a class="row" href="/item/{item.id}/">
 		<span class="kind">{item.kind}</span>
 		<span class="title">{#if data.flat && subfolderOf(item)}<span class="muted">{subfolderOf(item)}/</span>{/if}{item.title}</span>
 		<span class="muted date">{item.created_at.slice(0, 10)}</span>

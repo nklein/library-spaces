@@ -76,7 +76,7 @@
 			<p>Saving would remove <strong>{form.removals.length}</strong> item{form.removals.length === 1 ? '' : 's'} from the index:</p>
 			<ul class="paths">
 				{#each form.removals.slice(0, 100) as r (r.id)}
-					<li><a href="/item/{r.id}">{r.path}</a> <span class="muted">line {r.line}</span></li>
+					<li><a href="/item/{r.id}/">{r.path}</a> <span class="muted">line {r.line}</span></li>
 				{/each}
 			</ul>
 			{#if form.removals.length > 100}<p class="muted">…and {form.removals.length - 100} more.</p>{/if}
@@ -123,7 +123,7 @@
 			{#each data.removed as r (r.key)}
 				<li class="card">
 					<div class="what">
-						<strong>{#if r.id}<a href="/item/{r.id}">{r.title}</a>{:else}{r.title}{/if}</strong>
+						<strong>{#if r.id}<a href="/item/{r.id}/">{r.title}</a>{:else}{r.title}{/if}</strong>
 						<span class="muted small where">{r.where}</span>
 						<span class="muted small">Removed {r.date}{#if !r.kept}{' · '}comes back as a new item, not on any spaces{/if}</span>
 						{#if (form?.action === 'restore' || form?.action === 'forget') && form.key === r.key && 'error' in form}

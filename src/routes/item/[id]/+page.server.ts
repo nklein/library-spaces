@@ -30,6 +30,13 @@ async function framingRefused(url: string): Promise<string | null> {
 	}
 }
 
+/**
+ * The page is /item/<id>/, with a slash, so relative URLs in it resolve below the item: an image
+ * a Markdown file refers to as images/a.jpg is fetched from /item/<id>/images/a.jpg, which serves
+ * the file beside the item's (see [...path]/+server.ts). /item/<id> redirects here.
+ */
+export const trailingSlash = 'always';
+
 export const load: PageServerLoad = async ({ params, url }) => {
 	const item = getItem(Number(params.id));
 	if (!item) error(404, 'Not found');

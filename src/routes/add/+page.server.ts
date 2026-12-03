@@ -39,7 +39,7 @@ export const actions: Actions = {
 			}
 		}
 		const ok = results.filter((r) => r.status === 'ingested' || r.status === 'unchanged' || r.status === 'moved');
-		if (ok.length === results.length) redirect(303, ok.length === 1 ? `/item/${ok[0].itemId}` : '/');
+		if (ok.length === results.length) redirect(303, ok.length === 1 ? `/item/${ok[0].itemId}/` : '/');
 		return { form: 'files', results };
 	},
 
@@ -55,7 +55,7 @@ export const actions: Actions = {
 			return fail(500, { form: 'link', error: message(e) });
 		}
 		setItemFolder(id, folderField(form));
-		redirect(303, `/item/${id}`);
+		redirect(303, `/item/${id}/`);
 	},
 
 	/** Pasted text is saved as a file under data/files/notes/ and indexed like any other file. */
@@ -78,7 +78,7 @@ export const actions: Actions = {
 		}
 		if (result.itemId) {
 			setItemFolder(result.itemId, folderField(form));
-			redirect(303, `/item/${result.itemId}`);
+			redirect(303, `/item/${result.itemId}/`);
 		}
 		return fail(500, {
 			form: 'text',

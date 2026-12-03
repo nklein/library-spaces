@@ -143,7 +143,7 @@ export const actions: Actions = {
 			itemId = getItemByPath(path!)?.id;
 			if (itemId === undefined) return failed("It's included again but couldn't be indexed; see the Add page.");
 		}
-		return { action: 'restore' as const, key, restored: item?.title ?? basename(path!), href: `/item/${itemId}` };
+		return { action: 'restore' as const, key, restored: item?.title ?? basename(path!), href: `/item/${itemId}/` };
 	},
 	/**
 	 * Drop a removed item for good: its row goes, and with it its cards, arrows and folder. A file

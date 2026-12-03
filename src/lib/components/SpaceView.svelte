@@ -1190,7 +1190,7 @@
 		const cardEl = under.closest<HTMLElement>('[data-card]');
 		if (!cardEl) return;
 		const item = itemById.get(Number(cardEl.dataset.card));
-		void goto(item?.kind === 'folder' ? `/?view=grid&dir=${encodeURIComponent(folderPathOf(item))}` : `/item/${cardEl.dataset.card}`);
+		void goto(item?.kind === 'folder' ? `/?view=grid&dir=${encodeURIComponent(folderPathOf(item))}` : `/item/${cardEl.dataset.card}/`);
 	}
 
 	function straighten(arrow: SpaceArrow) {

@@ -1,7 +1,7 @@
 import { error } from '@sveltejs/kit';
-import { readFile, stat } from 'node:fs/promises';
 import { getItem } from '#lib/server/db.ts';
 import { locateFile } from '#lib/server/paths.ts';
+import { serveFile } from '#lib/server/serve.ts';
 import { thumbnail } from '#lib/server/thumbs.ts';
 import type { RequestHandler } from './$types';
 
@@ -25,22 +25,5 @@ export const GET: RequestHandler = async ({ params, url, request }) => {
 	} catch {
 		error(404, `data/files/${item.file_path} is missing`);
 	}
-	// Files can change in place, so the browser revalidates every time; the ETag makes that cheap.
-	const st = await stat(path);
-	const etag = `"${st.size}-${Math.round(st.mtimeMs)}"`;
-	const cache = { etag, 'cache-control': 'private, no-cache' };
-	if (request.headers.get('if-none-match') === etag)
-		return new Response(null, { status: 304, headers: cache });
-	return new Response(new Uint8Array(await readFile(path)), {
-		headers: {
-			'content-type': type,
-			...cache,
-			'x-content-type-options': 'nosniff',
-			// Never let a stored file run script in this origin. Browsers won't show PDFs under this
-			// policy, but their PDF viewers keep a PDF's own scripts away from the page's origin.
-			...(type === 'application/pdf'
-				? {}
-				: { 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox" })
-		}
-	});
+	return serveFile(path, type, request);
 };

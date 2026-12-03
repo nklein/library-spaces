@@ -105,7 +105,7 @@
 				<div class="meta">
 					{#if numbered}<strong>[{i + 1}]</strong>{/if}
 					<span class="kind">{h.kind}</span>
-					<a href="/item/{h.item_id}" title={h.path}>{h.title}</a>
+					<a href="/item/{h.item_id}/" title={h.path}>{h.title}</a>
 					{#if h.pages}
 						<!-- The browser's PDF viewer opens at the page given after #page=. -->
 						<a class="small" href="/files/{h.item_id}#page={h.pages.start}" title="Open the PDF at this page">

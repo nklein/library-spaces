@@ -62,7 +62,7 @@
 			{#each data.files.recent as e, i (i)}
 				<li>
 					<span class="kind status-{e.status}">{statusLabel[e.status]}</span>
-					{#if e.itemId}<a href="/item/{e.itemId}">{e.path}</a>{:else}<span>{e.path}</span>{/if}
+					{#if e.itemId}<a href="/item/{e.itemId}/">{e.path}</a>{:else}<span>{e.path}</span>{/if}
 					{#if e.message}<span class="muted">{e.message}</span>{/if}
 				</li>
 			{/each}
@@ -86,7 +86,7 @@
 				{#each form.results as r, i (i)}
 					<li>
 						<span class="kind status-{r.status}">{statusLabel[r.status]}</span>
-						{#if r.itemId}<a href="/item/{r.itemId}">{r.path}</a>{:else}<span>{r.path}</span>{/if}
+						{#if r.itemId}<a href="/item/{r.itemId}/">{r.path}</a>{:else}<span>{r.path}</span>{/if}
 						{#if r.message}<span class="muted">{r.message}</span>{/if}
 					</li>
 				{/each}
