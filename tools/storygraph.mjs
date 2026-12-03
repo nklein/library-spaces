@@ -67,10 +67,14 @@ function parseCsv(text) {
 
 const list = (s) => (s ? s.split(/,\s*/).map((v) => v.trim()).filter(Boolean) : []);
 const date = (s) => s.replaceAll('/', '-');
-/** "2023/03/13-2023/03/20, 2024/01/02" → ["2023-03-13 to 2023-03-20", "2024-01-02"] */
+/**
+ * "2023/03/13-2023/03/20, 2024/01/02, 2024/08/29-" →
+ * ["2023-03-13 to 2023-03-20", "2024-01-02", "from 2024-08-29"] (the last not finished)
+ */
 const readDates = (s) =>
 	list(s).map((r) => {
 		const [from, to] = r.split('-').map((d) => date(d.trim()));
+		if (to === '') return `from ${from}`;
 		return to && to !== from ? `${from} to ${to}` : from;
 	});
 
@@ -201,9 +205,13 @@ for (const f of (await readdir(outDir)).filter((f) => f.endsWith('.md'))) {
 
 const rows = parseCsv(await readFile(csvPath, 'utf8')).slice(0, limit);
 const counts = { new: 0, updated: 0, unchanged: 0 };
+/** File names used in this run: StoryGraph can list a book twice (with no ISBN to tell them apart). */
+const used = new Set();
 for (const row of rows) {
 	const book = await bookFile(row);
-	const name = existing.get(book.key) ?? book.name;
+	let name = existing.get(book.key) ?? book.name;
+	for (let n = 2; used.has(name); n++) name = book.name.replace(/\.md$/, `-${n}.md`);
+	used.add(name);
 	const path = join(outDir, name);
 	const before = await readFile(path, 'utf8').catch(() => null);
 	if (before === book.text) {
