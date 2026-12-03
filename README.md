@@ -124,6 +124,12 @@ Open http://localhost:5180.
   `CHAT_MODEL` and streams the answer, with citations, as it is written (`POST /search/ask`,
   newline-delimited JSON). Stop cancels the request in Ollama, and a new question cancels any
   unfinished one, since Ollama answers one request at a time.
+- **Copy and paste between spaces**: ⌘C copies the selected cards with their layout and the arrows
+  between them (⌘X does too, then takes them off the space); ⌘V puts them back where they were,
+  and selects them. On another space they keep those places if nothing's there and they're near
+  that space's cards, else they go near the middle of the view, clear of the cards there. Cards
+  already on that space stay where they are, though arrows to them are added. Pasting anywhere else gives the cards' titles
+  and links as text.
 
 ## Tools
 

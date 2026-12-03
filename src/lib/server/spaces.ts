@@ -3,6 +3,7 @@ import {
 	ARROW_STYLES,
 	type Space,
 	type SpaceArrow,
+	type PastedArrow,
 	type SpaceCard,
 	type SpaceOp
 } from '#lib/types.ts';
@@ -119,11 +120,44 @@ export function duplicateSpace(id: number): number {
 }
 
 const finite = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n);
+
+/**
+ * Paste cards and arrows onto a space, in one go. A card already there stays where it is. An
+ * arrow is added if both its cards are now on the space and they aren't already joined the same
+ * way. Returns the new arrows' ids, in order, null for those not added.
+ */
+function paste(spaceId: number, cards: SpaceCard[], arrows: PastedArrow[]): (number | null)[] {
+	if (!Array.isArray(cards) || !Array.isArray(arrows)) throw new Error('Bad paste.');
+	const add = db.prepare(`INSERT OR IGNORE INTO space_cards (space_id, item_id, x, y, z) VALUES (?, ?, ?, ?, ?)`);
+	const onSpace = db.prepare(`SELECT 1 FROM space_cards WHERE space_id = ? AND item_id = ?`).pluck();
+	const joined = db
+		.prepare(`SELECT 1 FROM space_arrows WHERE space_id = ? AND from_item = ? AND to_item = ?`)
+		.pluck();
+	const arrow = db.prepare(
+		`INSERT INTO space_arrows (space_id, from_item, to_item, style, bend_x, bend_y) VALUES (?, ?, ?, ?, ?, ?)`
+	);
+	return db.transaction(() => {
+		for (const c of cards) {
+			if (!Number.isInteger(c.item_id) || !finite(c.x) || !finite(c.y) || !Number.isInteger(c.z))
+				throw new Error('Bad card.');
+			add.run(spaceId, c.item_id, c.x, c.y, c.z);
+		}
+		return arrows.map((a) => {
+			if (!(ARROW_STYLES as readonly string[]).includes(a.style)) throw new Error('Bad arrow style.');
+			const bent = finite(a.bend_x) && finite(a.bend_y);
+			if (a.from_item === a.to_item || !onSpace.get(spaceId, a.from_item) || !onSpace.get(spaceId, a.to_item)) return null;
+			if (joined.get(spaceId, a.from_item, a.to_item)) return null;
+			return Number(
+				arrow.run(spaceId, a.from_item, a.to_item, a.style, bent ? a.bend_x : null, bent ? a.bend_y : null).lastInsertRowid
+			);
+		});
+	})();
+}
 const ids = (v: unknown): number[] =>
 	Array.isArray(v) && v.every((n) => Number.isInteger(n)) ? (v as number[]) : [];
 
-/** Apply one change from the canvas. Returns the new arrow's id for `arrow`. */
-export function applySpaceOp(spaceId: number, op: SpaceOp): { id?: number } {
+/** Apply one change from the canvas. Returns the new arrow's id for `arrow`, the new arrows' for `paste`. */
+export function applySpaceOp(spaceId: number, op: SpaceOp): { id?: number; arrow_ids?: (number | null)[] } {
 	switch (op.op) {
 		case 'view':
 			if (!finite(op.scale) || op.scale <= 0 || !finite(op.center_x) || !finite(op.center_y))
@@ -186,6 +220,8 @@ export function applySpaceOp(spaceId: number, op: SpaceOp): { id?: number } {
 		}
 		case 'duplicate':
 			return { id: duplicateSpace(spaceId) };
+		case 'paste':
+			return { arrow_ids: paste(spaceId, op.cards, op.arrows) };
 		case 'visited':
 			rememberLibraryPage(`space=${spaceId}`, spaceId);
 			return {};

@@ -137,4 +137,12 @@ export type SpaceOp =
 	/** Copies the space (cards, arrows, tags, view); returns the copy's id. */
 	| { op: 'duplicate' }
 	/** This space was opened (with the dial, which doesn't reload the page): remember it. */
-	| { op: 'visited' };
+	| { op: 'visited' }
+	/**
+	 * Cards and arrows pasted from another space (or this one). Cards already on the space stay
+	 * where they are. Returns the new arrows' ids, null for those not added.
+	 */
+	| { op: 'paste'; cards: SpaceCard[]; arrows: PastedArrow[] };
+
+/** An arrow as copied: between two copied cards, kept with its style and bend. */
+export type PastedArrow = Omit<SpaceArrow, 'id'>;

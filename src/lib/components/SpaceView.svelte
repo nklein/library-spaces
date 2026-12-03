@@ -15,7 +15,9 @@
 		ARROW_STYLES,
 		type ArrowStyle,
 		type Item,
+		type PastedArrow,
 		type SpaceArrow,
+		type SpaceCard,
 		type SpaceData,
 		type SpaceOp
 	} from '#lib/types.ts';
@@ -249,7 +251,7 @@
 	// --- Saving -------------------------------------------------------------------------------
 
 	let saveError = $state('');
-	async function send(op: SpaceOp, spaceId = current): Promise<{ id?: number }> {
+	async function send(op: SpaceOp, spaceId = current): Promise<{ id?: number; arrow_ids?: (number | null)[] }> {
 		try {
 			const res = await fetch(`/spaces/${spaceId}`, {
 				method: 'POST',
@@ -435,6 +437,175 @@
 			madeFolders.push(item);
 		}
 		if (item) toggleItem(item, add);
+	}
+
+	// --- Copy and paste ------------------------------------------------------------------------------
+	//
+	// ⌘C (or ⌘X) copies the selected cards, with their layout and the arrows between them; ⌘V on
+	// any space puts them near the middle of the view. The copy event carries them in a type of our
+	// own (plus their titles and links as text, for pasting elsewhere). Safari sends no paste event
+	// outside text fields, so the copy is also kept in localStorage, used when ⌘V brings none.
+
+	const CLIP_TYPE = 'application/x-library-spaces+json';
+	const CLIP_KEY = 'library-spaces:clipboard';
+	interface Clip {
+		/** The space copied from. */
+		space?: number;
+		cards: { item_id: number; x: number; y: number; h: number }[];
+		arrows: PastedArrow[];
+	}
+
+	/** The selected cards as a clip, or null with nothing selected. */
+	function clipOfSelection(): Clip | null {
+		const ids = stacked.filter((id) => selected.has(id)); // bottom first, to keep their order
+		if (!ids.length) return null;
+		const chosen = new Set(ids);
+		return {
+			space: current,
+			cards: ids.map((id) => ({ item_id: id, x: positions[id].x, y: positions[id].y, h: heights[id] ?? DEFAULT_HEIGHT })),
+			arrows: arrows
+				.filter((a) => a.id > 0 && chosen.has(a.from_item) && chosen.has(a.to_item))
+				.map(({ from_item, to_item, style, bend_x, bend_y }) => ({ from_item, to_item, style, bend_x, bend_y }))
+		};
+	}
+
+	/** The clip as text: a line per card, with its link. */
+	const clipText = (clip: Clip) =>
+		clip.cards
+			.map((c) => `${itemById.get(c.item_id)?.title ?? 'Item'} ${location.origin}/item/${c.item_id}/`)
+			.join('\n');
+
+	/** Whether a key or clipboard event is for the canvas rather than a field, a dialog or the page's text. */
+	function forCanvas(e: Event) {
+		if ((e.target as Element).closest?.('input, textarea, select, [role=dialog], .dial') || nav) return false;
+		if (tool === 'folder') return false;
+		const sel = getSelection();
+		return !sel || sel.isCollapsed;
+	}
+
+	/** Copied by ⌘C or ⌘X for the clipboard event that follows (⌘X has removed the cards by then). */
+	let keyedClip: Clip | null = null;
+	/** ⌘C, ⌘X: keep the copy for that event, and for the fallback. */
+	function keepClip(): Clip | null {
+		const clip = clipOfSelection();
+		keyedClip = clip;
+		setTimeout(() => (keyedClip = null));
+		if (clip) {
+			try {
+				localStorage.setItem(CLIP_KEY, JSON.stringify(clip));
+			} catch {
+				// No storage (private mode): the clipboard event still carries it.
+			}
+		}
+		return clip;
+	}
+
+	function oncopy(e: ClipboardEvent) {
+		if (!forCanvas(e) || !e.clipboardData) return;
+		const clip = keyedClip ?? clipOfSelection();
+		keyedClip = null;
+		if (!clip) return;
+		e.preventDefault();
+		e.clipboardData.setData(CLIP_TYPE, JSON.stringify(clip));
+		e.clipboardData.setData('text/plain', clipText(clip));
+	}
+
+	/** Set by ⌘V, cleared by the paste event: still set afterwards means there was none (Safari). */
+	let pasteKey = false;
+	function onpaste(e: ClipboardEvent) {
+		pasteKey = false;
+		if (!forCanvas(e)) return;
+		const data = e.clipboardData?.getData(CLIP_TYPE);
+		if (!data) return; // something else was copied since: not ours to paste
+		e.preventDefault();
+		pasteClip(JSON.parse(data) as Clip);
+	}
+	function pasteSoon() {
+		pasteKey = true;
+		setTimeout(() => {
+			if (!pasteKey) return;
+			pasteKey = false;
+			const kept = localStorage.getItem(CLIP_KEY);
+			if (kept) pasteClip(JSON.parse(kept) as Clip);
+		});
+	}
+
+	/**
+	 * Put a clip's cards on this space, keeping their layout, on top, and selected. They go back
+	 * where they were on the space they came from; on another space, there too if that's clear and
+	 * near its other cards, else near the middle of the view, clear of the cards already here. Cards already here stay put (they're selected
+	 * too). Arrows come along where both their cards are now here and aren't joined that way yet.
+	 */
+	async function pasteClip(clip: Clip) {
+		const cards = clip.cards.filter((c) => itemById.has(c.item_id));
+		if (!cards.length) return;
+		const fresh = cards.filter((c) => !inSpace.has(c.item_id));
+		let made: SpaceCard[] = [];
+		if (fresh.length) {
+			const gap = 24;
+			const left = Math.min(...fresh.map((c) => c.x));
+			const top = Math.min(...fresh.map((c) => c.y));
+			const w = Math.max(...fresh.map((c) => c.x + CARD_WIDTH)) - left;
+			const h = Math.max(...fresh.map((c) => c.y + c.h)) - top;
+			const rects = placed.map(rectOf);
+			const clear = (dx: number, dy: number, gap: number) =>
+				fresh.every((c) =>
+					rects.every(
+						(r) =>
+							c.x + dx + CARD_WIDTH + gap <= r.x || r.x + r.w + gap <= c.x + dx || c.y + dy + c.h + gap <= r.y || r.y + r.h + gap <= c.y + dy
+					)
+				);
+			// Near the other cards: within three card widths of the box around them.
+			const near = () => {
+				if (!rects.length) return true;
+				const m = 3 * CARD_WIDTH;
+				const l = Math.min(...rects.map((r) => r.x)) - m;
+				const t = Math.min(...rects.map((r) => r.y)) - m;
+				const rr = Math.max(...rects.map((r) => r.x + r.w)) + m;
+				const b = Math.max(...rects.map((r) => r.y + r.h)) + m;
+				return left < rr && left + w > l && top < b && top + h > t;
+			};
+			const at = clip.space === current || (clear(0, 0, 0) && near()) ? { dx: 0, dy: 0 } : spotFor();
+			function spotFor() {
+				// The group centred on the view, else moved out in card-sized steps, nearest first, until clear.
+				const ox = view.cx - w / 2 - left;
+				const oy = view.cy - h / 2 - top;
+				const sx = CARD_WIDTH + gap;
+				const sy = DEFAULT_HEIGHT + gap;
+				const steps: [number, number][] = [];
+				for (let j = -40; j <= 40; j++) for (let i = -40; i <= 40; i++) steps.push([i, j]);
+				steps.sort(([a, b], [c, d]) => (a * sx) ** 2 + (b * sy) ** 2 - ((c * sx) ** 2 + (d * sy) ** 2));
+				const [i, j] = steps.find(([i, j]) => clear(ox + i * sx, oy + j * sy, gap)) ?? [0, 0];
+				return { dx: ox + i * sx, dy: oy + j * sy };
+			}
+			// Crowded spaces push the group away from the middle: bring it into view if it isn't.
+			const corner = toScreen({ x: left + at.dx, y: top + at.dy });
+			const far = toScreen({ x: left + at.dx + w, y: top + at.dy + h });
+			if (corner.x < 0 || corner.y < 0 || far.x > width || far.y > height) {
+				view = { ...view, cx: left + at.dx + w / 2, cy: top + at.dy + h / 2 };
+				saveViewSoon();
+			}
+			const z = topZ();
+			made = fresh.map((c, n) => ({ item_id: c.item_id, x: c.x + at.dx, y: c.y + at.dy, z: z + 1 + n }));
+			for (const c of made) positions[c.item_id] = { x: c.x, y: c.y, z: c.z };
+		}
+		const here = new Set([...placed, ...made.map((c) => c.item_id)]);
+		const joined = new Set(arrows.map((a) => `${a.from_item}>${a.to_item}`));
+		const newArrows = clip.arrows.filter(
+			(a) => here.has(a.from_item) && here.has(a.to_item) && !joined.has(`${a.from_item}>${a.to_item}`)
+		);
+		const shown: SpaceArrow[] = newArrows.map((a) => ({ ...a, id: tempId-- }));
+		arrows.push(...shown);
+		select(cards.map((c) => c.item_id), false);
+		if (!made.length && !shown.length) return;
+		const { arrow_ids } = await send({ op: 'paste', cards: made, arrows: newArrows });
+		// Give the arrows their saved ids, and drop any the server didn't add.
+		const ids = new Map(shown.map((a, n) => [a.id, arrow_ids?.[n] ?? null]));
+		arrows = arrows.flatMap((a) => {
+			if (!ids.has(a.id)) return [a];
+			const id = ids.get(a.id);
+			return id ? [{ ...a, id }] : [];
+		});
 	}
 
 	/** Cards drawn overlapping the canvas rectangle between two corners. */
@@ -754,7 +925,23 @@
 			if (e.key === 'Escape') setTool('grab');
 			return;
 		}
-		const cut = (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'x';
+		const mod = e.metaKey || e.ctrlKey;
+		const key = e.key.toLowerCase();
+		if (mod && (key === 'c' || key === 'x')) {
+			if (!getSelection()?.isCollapsed) return; // copying the page's text
+			// Browsers send no cut event with nothing editable or selected (and Safari no copy event
+			// either), so ask for a copy: its event fills the clipboard.
+			if (keepClip()) {
+				e.preventDefault();
+				document.execCommand('copy');
+			}
+			if (key === 'c') return;
+		}
+		if (mod && key === 'v') {
+			pasteSoon();
+			return;
+		}
+		const cut = mod && key === 'x';
 		if (e.key === 'Delete' || e.key === 'Backspace' || cut) {
 			if (!selected.size && !selectedArrows.size) return;
 			e.preventDefault();
@@ -1215,7 +1402,7 @@
 	{#if headAtStart(style)}<path d="M12 19H5v-7" />{/if}
 {/snippet}
 
-<svelte:window {onkeydown} onkeyup={onShift} />
+<svelte:window {onkeydown} onkeyup={onShift} {oncopy} {onpaste} />
 
 <div
 	class="canvas tool-{tool}"
