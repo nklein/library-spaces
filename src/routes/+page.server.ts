@@ -10,8 +10,10 @@ import {
 	spaceCards
 } from '#lib/server/spaces.ts';
 import { KINDS, type ItemKind, type SpaceData } from '#lib/types.ts';
-import { error, redirect } from '@sveltejs/kit';
-import type { PageServerLoad } from './$types';
+import { error, fail, redirect } from '@sveltejs/kit';
+import { cleanFolder } from '#lib/browse.ts';
+import { ensureFolder, folderItem, removeFolder } from '#lib/server/folders.ts';
+import type { Actions, PageServerLoad } from './$types';
 
 const VIEWS = ['spaces', 'grid', 'list', 'kinds'] as const;
 type View = (typeof VIEWS)[number];
@@ -58,9 +60,35 @@ export const load: PageServerLoad = ({ url }) => {
 	const all = kind ? shown.filter((i) => i.kind === kind) : shown;
 	if (flat) {
 		// Everything at or below the current folder, newest first, without folder cards.
-		const items = all.filter((i) => inside(folderOf(i), dir));
+		const items = all.filter((i) => i.kind !== 'folder' && inside(folderOf(i), dir));
 		return { view, kind, dir, flat, folders: [] as Folder[], items, counts };
 	}
 	const { folders, items } = browse(all, dir);
 	return { view, kind, dir, flat, folders, items, counts };
+};
+
+export const actions: Actions = {
+	/** A new (empty) folder inside the one being shown. */
+	newFolder: async ({ request }) => {
+		const form = await request.formData();
+		const name = String(form.get('folderName') ?? '').trim();
+		if (!name || name.includes('/')) return fail(400, { folderError: 'Give the folder a name without slashes.' });
+		const dir = cleanFolder(String(form.get('dir') ?? ''));
+		const path = dir ? `${dir}/${name}` : name;
+		if (folderItem(path)?.removed_at)
+			return fail(400, { folderError: `A folder named "${name}" was removed; restore it on the Rules page.` });
+		ensureFolder(path);
+	},
+	/** "Remove from library" for a whole folder; restorable from the Rules page. */
+	removeFolder: async ({ request, url }) => {
+		const dir = cleanFolder(String((await request.formData()).get('dir') ?? ''));
+		if (!dir) return fail(400, { folderError: 'The top level of the library can’t be removed.' });
+		await removeFolder(dir);
+		const p = new URLSearchParams(url.searchParams);
+		const parent = dir.split('/').slice(0, -1).join('/');
+		if (parent) p.set('dir', parent);
+		else p.delete('dir');
+		p.delete('/removeFolder');
+		redirect(303, `/?${p}`);
+	}
 };

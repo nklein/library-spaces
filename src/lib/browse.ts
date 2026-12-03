@@ -15,6 +15,13 @@ export interface Folder {
 export const folderOf = (item: Pick<Item, 'folder' | 'file_path'>) =>
 	item.folder ?? item.file_path?.split('/').slice(0, -1).join('/') ?? '';
 
+/**
+ * The folder a folder item stands for: its name inside the folder it appears in. (Folder items
+ * let a folder exist while empty and go on spaces; see ItemKind.)
+ */
+export const folderPathOf = (item: Pick<Item, 'folder' | 'title'>) =>
+	item.folder ? `${item.folder}/${item.title}` : item.title;
+
 /** A folder path as typed, tidied: no leading/trailing or doubled slashes, no "." or "..". */
 export function cleanFolder(path: string): string {
 	return path
@@ -25,10 +32,10 @@ export function cleanFolder(path: string): string {
 }
 
 /** Every folder that has something in it, including the folders above those, sorted. */
-export function allFolders(items: Pick<Item, 'folder' | 'file_path'>[]): string[] {
+export function allFolders(items: Pick<Item, 'kind' | 'folder' | 'file_path' | 'title'>[]): string[] {
 	const out = new Set<string>();
 	for (const item of items) {
-		const parts = folderOf(item).split('/').filter(Boolean);
+		const parts = (item.kind === 'folder' ? folderPathOf(item) : folderOf(item)).split('/').filter(Boolean);
 		for (let i = 1; i <= parts.length; i++) out.add(parts.slice(0, i).join('/'));
 	}
 	return [...out].sort((a, b) => a.localeCompare(b));
@@ -44,6 +51,15 @@ export function browse(items: Item[], dir: string): { folders: Folder[]; items: 
 	const folders = new Map<string, Folder>();
 	const here: Item[] = [];
 	for (const item of items) {
+		if (item.kind === 'folder') {
+			// It makes its folder show (even empty) but isn't listed or counted as an item.
+			const path = folderPathOf(item);
+			if (path !== dir && path.startsWith(prefix)) {
+				const name = path.slice(prefix.length).split('/')[0];
+				if (!folders.has(name)) folders.set(name, { name, dir: prefix + name, count: 0 });
+			}
+			continue;
+		}
 		const folder = folderOf(item);
 		if (folder === dir) here.push(item);
 		else if (folder.startsWith(prefix)) {

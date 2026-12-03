@@ -1,5 +1,9 @@
 export const KINDS = ['link', 'text', 'markdown', 'pdf', 'latex', 'code', 'image'] as const;
-export type ItemKind = (typeof KINDS)[number];
+/**
+ * 'folder' isn't among KINDS (the type filters): a folder item stands for a folder of the library,
+ * so it can exist while empty and go on spaces as a card. See folderPathOf in browse.ts.
+ */
+export type ItemKind = (typeof KINDS)[number] | 'folder';
 
 export interface Item {
 	id: number;

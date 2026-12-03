@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { browse, crumbsFor, folderOf, inside, subfolderOf, type Folder } from '#lib/browse.ts';
+	import { browse, crumbsFor, folderOf, folderPathOf, inside, subfolderOf, type Folder } from '#lib/browse.ts';
 	import { KINDS, type Item } from '#lib/types.ts';
 	import ItemCard from './ItemCard.svelte';
 
@@ -10,15 +10,22 @@
 	let {
 		items,
 		inSpace,
-		ontoggle
-	}: { items: Item[]; inSpace: Set<number>; ontoggle: (item: Item, add: boolean) => void } = $props();
+		ontoggle,
+		onfolder
+	}: {
+		items: Item[];
+		inSpace: Set<number>;
+		ontoggle: (item: Item, add: boolean) => void;
+		/** Put a folder on the space as a card, or take it off. */
+		onfolder: (path: string, add: boolean) => void;
+	} = $props();
 
 	let dir = $state('');
 	let flat = $state(false);
 
 	const shown = $derived(
 		flat
-			? { folders: [] as Folder[], items: items.filter((i) => inside(folderOf(i), dir)) }
+			? { folders: [] as Folder[], items: items.filter((i) => i.kind !== 'folder' && inside(folderOf(i), dir)) }
 			: browse(items, dir)
 	);
 	const grouped = $derived(
@@ -28,7 +35,10 @@
 	);
 	const crumbs = $derived(crumbsFor(dir));
 	const onSpace = (f: Folder) =>
-		items.filter((i) => inSpace.has(i.id) && inside(folderOf(i), f.dir)).length;
+		items.filter((i) => i.kind !== 'folder' && inSpace.has(i.id) && inside(folderOf(i), f.dir)).length;
+	/** Whether the folder itself is on the space, as a card. */
+	const folderOn = (f: Folder) =>
+		items.some((i) => i.kind === 'folder' && folderPathOf(i) === f.dir && inSpace.has(i.id));
 
 	function toggle(item: Item) {
 		ontoggle(item, !inSpace.has(item.id));
@@ -61,10 +71,17 @@
 		<div class="grid folders">
 			{#each shown.folders as f (f.dir)}
 				{@const n = onSpace(f)}
-				<button class="card folder-card" class:some={n > 0} onclick={() => (dir = f.dir)}>
-					<strong>📁 {f.name}</strong>
-					<span class="muted small">{n} of {f.count} on this space</span>
-				</button>
+				{@const on = folderOn(f)}
+				<div class="card folder-card" class:some={n > 0} class:on>
+					<button class="open" onclick={() => (dir = f.dir)}>
+						<strong>📁 {f.name}</strong>
+						<span class="muted small">{n} of {f.count} on this space</span>
+					</button>
+					<button class="badge" aria-pressed={on} onclick={() => onfolder(f.dir, !on)}
+						title={on ? 'Take the folder card off this space' : 'Put the folder itself on this space as a card'}>
+						{on ? '✓ Folder on this space' : '+ Add folder'}
+					</button>
+				</div>
 			{/each}
 		</div>
 	{/if}
@@ -108,8 +125,11 @@
 	.small { font-size: 0.85rem; }
 	.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 1rem; }
 	.folders { margin-bottom: 1.5rem; }
-	.folder-card { display: flex; flex-direction: column; gap: 0.25rem; text-align: left; color: var(--text); cursor: pointer; }
+	.folder-card { display: flex; flex-direction: column; gap: 0.4rem; color: var(--text); }
 	.folder-card:hover { border-color: var(--accent); }
+	.folder-card.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+	.open { display: flex; flex-direction: column; gap: 0.25rem; text-align: left; background: none; border: 0; padding: 0; color: inherit; cursor: pointer; }
+	.folder-card .badge { align-self: flex-start; margin: 0; background: none; border: 0; padding: 0; cursor: pointer; }
 	.folder-card.some { border-left: 4px solid var(--accent); }
 	section { margin-bottom: 2rem; }
 	h2 { font-size: 1.1rem; text-transform: capitalize; }

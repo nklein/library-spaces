@@ -13,6 +13,7 @@ import {
 	saveRules,
 	unexcludeExactPath
 } from '#lib/server/rules.ts';
+import { dropFolder, folderOwned, removedFolders, restoreFolder } from '#lib/server/folders.ts';
 import { ownedFile } from '#lib/server/paths.ts';
 import { dropThumbnails } from '#lib/server/thumbs.ts';
 import type { Actions, PageServerLoad } from './$types';
@@ -22,15 +23,31 @@ import type { Actions, PageServerLoad } from './$types';
  * on spaces), plus removal rules from before items were kept, which come back as new items.
  */
 async function removedList() {
-	const kept = listRemovedItems().map((i) => ({
-		key: `id:${i.id}`,
-		id: i.id as number | null,
-		path: i.file_path,
-		title: i.title,
-		where: i.file_path ? `data/files/${i.file_path}` : (i.source ?? ''),
-		date: i.removed_at?.slice(0, 10) ?? '',
-		kept: true
-	}));
+	// A removed folder is one entry, standing for everything removed with it.
+	const folders = await Promise.all(
+		removedFolders().map(async (f) => ({
+			key: `folder:${f.path}`,
+			id: null as number | null,
+			path: null as string | null,
+			title: f.path,
+			where: `Folder, ${f.items.filter((i) => i.kind !== 'folder').length} items`,
+			date: f.folder.removed_at?.slice(0, 10) ?? '',
+			kept: true,
+			owned: await folderOwned(f.path, f.items)
+		}))
+	);
+	const inFolders = new Set(removedFolders().flatMap((f) => [f.folder.id, ...f.items.map((i) => i.id)]));
+	const kept = listRemovedItems()
+		.filter((i) => !inFolders.has(i.id))
+		.map((i) => ({
+			key: `id:${i.id}`,
+			id: i.id as number | null,
+			path: i.file_path,
+			title: i.title,
+			where: i.file_path ? `data/files/${i.file_path}` : (i.source ?? ''),
+			date: i.removed_at?.slice(0, 10) ?? '',
+			kept: true
+		}));
 	const older = removedPaths()
 		.filter((r) => !getItemByPath(r.path))
 		.map((r) => ({
@@ -44,9 +61,10 @@ async function removedList() {
 		}));
 	// Owned: the library holds all of it (a link, or a file of its own), so the button is Delete.
 	// Only a file in a linked folder gets Forget (see ownedFile).
-	return Promise.all(
+	const rest = await Promise.all(
 		[...kept, ...older].map(async (r) => ({ ...r, owned: !r.path || (await ownedFile(r.path)) !== null }))
 	);
+	return [...folders, ...rest];
 }
 
 export const load: PageServerLoad = async () => ({
@@ -95,6 +113,12 @@ export const actions: Actions = {
 	restore: async ({ request }) => {
 		const form = await request.formData();
 		const key = String(form.get('key') ?? '');
+		if (key.startsWith('folder:')) {
+			const path = key.slice(7);
+			const r = await restoreFolder(path);
+			if (!r.ok) return fail(400, { action: 'restore' as const, key, error: r.message ?? "Couldn't restore it." });
+			return { action: 'restore' as const, key, restored: path, href: `/?view=grid&dir=${encodeURIComponent(path)}` };
+		}
 		const item = key.startsWith('id:') ? getItem(Number(key.slice(3))) : undefined;
 		const path = item ? item.file_path : key.startsWith('path:') ? key.slice(5) : null;
 		const failed = (error: string) => fail(400, { action: 'restore' as const, key, error });
@@ -119,7 +143,7 @@ export const actions: Actions = {
 			itemId = getItemByPath(path!)?.id;
 			if (itemId === undefined) return failed("It's included again but couldn't be indexed; see the Add page.");
 		}
-		return { action: 'restore' as const, key, restored: item?.title ?? basename(path!), itemId };
+		return { action: 'restore' as const, key, restored: item?.title ?? basename(path!), href: `/item/${itemId}` };
 	},
 	/**
 	 * Drop a removed item for good: its row goes, and with it its cards, arrows and folder. A file
@@ -129,6 +153,10 @@ export const actions: Actions = {
 	 */
 	forget: async ({ request }) => {
 		const key = String((await request.formData()).get('key') ?? '');
+		if (key.startsWith('folder:')) {
+			const { deleted } = await dropFolder(key.slice(7));
+			return { action: 'forget' as const, key, forgotten: key.slice(7), deleted };
+		}
 		const item = key.startsWith('id:') ? getItem(Number(key.slice(3))) : undefined;
 		const path = item ? item.file_path : key.startsWith('path:') ? key.slice(5) : null;
 		if (item && !item.removed_at)

@@ -412,8 +412,8 @@ export function restoreRemoved(id: number): Promise<{ ok: boolean; message?: str
 				const found = await locateFile(item.file_path);
 				if (!found) return { ok: false, message: `data/files/${item.file_path} is missing.` };
 				await indexFile(item.file_path, found.abs);
-			} else if (item.unindexed) {
-				// A link that couldn't be fetched has no text to index; it only needs to come back.
+			} else if (item.unindexed || item.kind === 'folder') {
+				// A folder, or a link that couldn't be fetched: no text to index, it only needs to come back.
 				db.prepare(`UPDATE items SET removed_at = NULL WHERE id = ?`).run(item.id);
 			} else {
 				// A link: its text was kept.

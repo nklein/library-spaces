@@ -19,6 +19,7 @@
 		type SpaceData,
 		type SpaceOp
 	} from '#lib/types.ts';
+	import { folderPathOf } from '#lib/browse.ts';
 	import FolderPicker from './FolderPicker.svelte';
 	import ItemCard from './ItemCard.svelte';
 	import SpaceDetails from './SpaceDetails.svelte';
@@ -113,7 +114,10 @@
 	let height = $state(0);
 	let canvas: HTMLDivElement;
 
-	const itemById = $derived(new Map(items.map((i) => [i.id, i])));
+	/** Folder items made here (putting a folder on the space) until the page's data has them. */
+	let madeFolders = $state<Item[]>([]);
+	const allItems = $derived([...items, ...madeFolders.filter((f) => !items.some((i) => i.id === f.id))]);
+	const itemById = $derived(new Map(allItems.map((i) => [i.id, i])));
 	const placed = $derived(
 		Object.keys(positions)
 			.map(Number)
@@ -419,6 +423,18 @@
 		} else {
 			removeCards([item.id]);
 		}
+	}
+
+	/** Put a folder on the space as a card (its folder item is made if needed), or take it off. */
+	async function toggleFolder(path: string, add: boolean) {
+		let item = allItems.find((i) => i.kind === 'folder' && folderPathOf(i) === path);
+		if (!item && add) {
+			const res = await fetch('/folders', { method: 'POST', body: JSON.stringify({ path }) });
+			if (!res.ok) return;
+			item = (await res.json()) as Item;
+			madeFolders.push(item);
+		}
+		if (item) toggleItem(item, add);
 	}
 
 	/** Cards drawn overlapping the canvas rectangle between two corners. */
@@ -1172,7 +1188,9 @@
 		const arrow = arrowEl && arrows.find((a) => a.id === Number(arrowEl.dataset.arrow));
 		if (arrow) return straighten(arrow);
 		const cardEl = under.closest<HTMLElement>('[data-card]');
-		if (cardEl) void goto(`/item/${cardEl.dataset.card}`);
+		if (!cardEl) return;
+		const item = itemById.get(Number(cardEl.dataset.card));
+		void goto(item?.kind === 'folder' ? `/?view=grid&dir=${encodeURIComponent(folderPathOf(item))}` : `/item/${cardEl.dataset.card}`);
 	}
 
 	function straighten(arrow: SpaceArrow) {
@@ -1421,7 +1439,7 @@
 
 	{#if tool === 'folder'}
 		<div class="panel" data-ui>
-			<FolderPicker {items} {inSpace} ontoggle={toggleItem} />
+			<FolderPicker items={allItems} {inSpace} ontoggle={toggleItem} onfolder={toggleFolder} />
 		</div>
 	{:else if !placed.length}
 		<p class="hint" data-ui>

@@ -1,5 +1,7 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
+	import { enhance } from '$app/forms';
+	import { page } from '$app/state';
 	import { crumbsFor, subfolderOf as relativeFolder, type Folder } from '#lib/browse.ts';
 	import { KINDS, type Item, type ItemKind } from '#lib/types.ts';
 	import ItemCard from './ItemCard.svelte';
@@ -7,7 +9,8 @@
 	/** The Grid, List and By type views of the library, browsing by folder unless flattened. */
 	let {
 		data,
-		switcher
+		switcher,
+		error
 	}: {
 		data: {
 			view: 'grid' | 'list' | 'kinds';
@@ -19,7 +22,14 @@
 			counts: Record<string, number>;
 		};
 		switcher: Snippet;
+		/** A folder that couldn't be made or removed. */
+		error?: string;
 	} = $props();
+
+	/** Form actions keep the page's settings in the URL (view, folder, type). */
+	const action = (name: string) => `?${page.url.searchParams}&/${name}`;
+	let naming = $state(false);
+	const folderName = $derived(data.dir.split('/').at(-1));
 
 	/** A link to this page with some settings changed; the others (view, type, folder) carry over. */
 	function href(params: { kind?: string | null; dir?: string; flat?: boolean }) {
@@ -95,9 +105,41 @@
 			<span class="add-here">
 				<a href="/add?folder={encodeURIComponent(data.dir)}#link">+ Link here</a>
 				<a href="/add?folder={encodeURIComponent(data.dir)}#paste">+ Note here</a>
+				<button class="link" onclick={() => (naming = !naming)}>+ Folder here</button>
+				{#if data.dir}
+					<form
+						method="POST"
+						action={action('removeFolder')}
+						use:enhance={({ cancel }) => {
+							if (!confirm(`Remove "${folderName}" from the library?`)) cancel();
+						}}
+					>
+						<input type="hidden" name="dir" value={data.dir} />
+						<button class="link danger-link">Remove folder</button>
+					</form>
+				{/if}
 			</span>
 		</nav>
 	{/if}
+	{#if naming}
+		<form
+			class="new-folder"
+			method="POST"
+			action={action('newFolder')}
+			use:enhance={() => async ({ result, update }) => {
+				await update();
+				if (result.type === 'success') naming = false;
+			}}
+		>
+			<input type="hidden" name="dir" value={data.dir} />
+			<!-- svelte-ignore a11y_autofocus -->
+			<input name="folderName" autocomplete="off" placeholder="New folder name" aria-label="New folder name" autofocus required
+				onkeydown={(e) => e.key === 'Escape' && (naming = false)} />
+			<button>Make folder</button>
+			<button type="button" class="secondary" onclick={() => (naming = false)}>Cancel</button>
+		</form>
+	{/if}
+	{#if error}<p class="error small">{error}</p>{/if}
 
 	{#if !data.folders.length && !data.items.length}
 		<p class="muted">Nothing here{data.kind ? ` of type ${data.kind}` : ''}.</p>
@@ -168,7 +210,11 @@
 	.date { font-size: 0.85rem; }
 
 	.crumbs { display: flex; gap: 0.4rem; flex-wrap: wrap; align-items: baseline; margin-bottom: 1rem; }
-	.add-here { margin-left: auto; display: flex; gap: 1rem; font-size: 0.85rem; }
+	.add-here { margin-left: auto; display: flex; gap: 1rem; font-size: 0.85rem; align-items: baseline; }
+	.link { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; font: inherit; text-decoration: underline; }
+	.danger-link { color: var(--danger, #b42318); }
+	.new-folder { display: flex; gap: 0.5rem; align-items: center; margin: -0.25rem 0 1rem; max-width: 32rem; }
+	.new-folder input[name='folderName'] { flex: 1; }
 	.folders { margin-bottom: 1rem; }
 	.folder-card { display: flex; flex-direction: column; gap: 0.25rem; text-decoration: none; color: var(--text); }
 	.folder-card:hover { border-color: var(--accent); }

@@ -109,7 +109,7 @@
 	{/if}
 	{#if form?.action === 'restore' && 'restored' in form && form.restored}
 		<p class="card result">
-			Restored <a href="/item/{form.itemId}">{form.restored}</a>.
+			Restored <a href={form.href}>{form.restored}</a>.
 		</p>
 	{/if}
 	{#if data.removed.length}

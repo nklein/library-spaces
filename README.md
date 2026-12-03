@@ -76,7 +76,13 @@ Open http://localhost:5180.
   Links and notes can be *shown* in any folder (a virtual folder kept in the database; a note's
   file stays in `data/files/notes/`): set it on the Add forms, with "+ Link here" / "+ Note here"
   in a folder, or "Shown in folder" on the item page. Folders exist as long as something appears
-  in them. Items whose files can't be found (say a linked folder was removed) are hidden and not
+  in them, or when made with "+ Folder here" (virtual too: no directory is made on disk, so they
+  hold links and notes). "Remove folder" removes a folder and everything in it, like "Remove from
+  library": one exclude rule covers its files, and the Rules page lists it as one entry to
+  Restore, Delete (which also deletes its directory in `data/files`, if the library owns it) or
+  Forget (for folders with anything in a symlinked folder: nothing on disk is touched). The 📁
+  panel on a space can put a folder itself on the space as a card; double-click it to open the
+  folder. Items whose files can't be found (say a linked folder was removed) are hidden and not
   counted, but stay indexed and on their spaces, and come back when the files do.
 - **Item** (`/item/:id`): folder breadcrumbs and per-type rendering of the file as it is now. Code via Shiki, LaTeX display
   math via KaTeX (plus highlighted source), Markdown via marked, images inline. "Remove from

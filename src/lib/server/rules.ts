@@ -209,9 +209,17 @@ export function removedPaths(): { path: string; date: string }[] {
 }
 
 /** Delete the exact-path exclude rule for `relPath` (and its "Removed from library" comment). */
-export async function unexcludeExactPath(relPath: string): Promise<boolean> {
+export const unexcludeExactPath = (relPath: string) => unexclude(exactRule(relPath));
+
+/** The rule "Remove from library" adds for a whole folder: everything at or below it. */
+const folderRule = (folder: string) => `exclude regex ^${escapeRegex(folder)}/`;
+export const excludeFolderPath = (folder: string, why: string) => addRule(folderRule(folder), why);
+export const unexcludeFolderPath = (folder: string) => unexclude(folderRule(folder));
+export const forgetRemovedFolder = (folder: string) => forget(folderRule(folder));
+
+async function unexclude(rule: string): Promise<boolean> {
 	const lines = current.text.split('\n');
-	const at = lines.findIndex((l) => l.trim() === exactRule(relPath));
+	const at = lines.findIndex((l) => l.trim() === rule);
 	if (at < 0) return false;
 	let from = at;
 	if (lines[from - 1]?.trim().startsWith(`# ${REMOVED}`)) from--;
@@ -225,9 +233,11 @@ export async function unexcludeExactPath(relPath: string): Promise<boolean> {
  * Keep `relPath` excluded but take it off the Rules page's removed list: the "Removed from
  * library" comment above its rule becomes a "Forgotten" one, which removedPaths doesn't match.
  */
-export async function forgetRemovedPath(relPath: string): Promise<void> {
+export const forgetRemovedPath = (relPath: string) => forget(exactRule(relPath));
+
+async function forget(rule: string): Promise<void> {
 	const lines = current.text.split('\n');
-	const at = lines.findIndex((l) => l.trim() === exactRule(relPath));
+	const at = lines.findIndex((l) => l.trim() === rule);
 	const m = lines[at - 1]?.trim().match(/^# Removed from library\s*(.*)$/);
 	if (at < 0 || !m) return;
 	const today = new Date().toISOString().slice(0, 10);
@@ -235,7 +245,9 @@ export async function forgetRemovedPath(relPath: string): Promise<void> {
 	await saveRules(lines.join('\n'));
 }
 
-export async function excludeExactPath(relPath: string, why: string) {
+export const excludeExactPath = (relPath: string, why: string) => addRule(exactRule(relPath), why);
+
+async function addRule(rule: string, why: string) {
 	const text = current.text.endsWith('\n') ? current.text : current.text + '\n';
-	await saveRules(`${text}\n# ${why}\n${exactRule(relPath)}\n`);
+	await saveRules(`${text}\n# ${why}\n${rule}\n`);
 }

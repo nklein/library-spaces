@@ -1,5 +1,5 @@
 import { error, fail, redirect } from '@sveltejs/kit';
-import { allFolders, cleanFolder, folderOf } from '#lib/browse.ts';
+import { allFolders, cleanFolder, folderOf, folderPathOf } from '#lib/browse.ts';
 import { db, getItem, listShownItems, setItemFolder, softRemoveItem } from '#lib/server/db.ts';
 import { indexFile, ingestLink, readItemFile } from '#lib/server/ingest.ts';
 import { locateFile } from '#lib/server/paths.ts';
@@ -11,6 +11,8 @@ import type { Actions, PageServerLoad } from './$types';
 export const load: PageServerLoad = async ({ params }) => {
 	const item = getItem(Number(params.id));
 	if (!item) error(404, 'Not found');
+	// A folder item (a folder card on a space) opens the folder.
+	if (item.kind === 'folder') redirect(303, `/?view=grid&dir=${encodeURIComponent(folderPathOf(item))}`);
 	let file: { status: FileStatus; location: string; inInbox: boolean } | null = null;
 	let svgSource: string | null = null;
 	if (item.file_path) {

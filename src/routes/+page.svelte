@@ -3,7 +3,7 @@
 	import SpaceView from '#lib/components/SpaceView.svelte';
 	import type { PageProps } from './$types';
 
-	let { data }: PageProps = $props();
+	let { data, form }: PageProps = $props();
 
 	const views = [
 		{ id: 'spaces', label: 'Spaces' },
@@ -44,7 +44,7 @@
 		/>
 	{/key}
 {:else}
-	<LibraryViews {data} {switcher} />
+	<LibraryViews {data} {switcher} error={form?.folderError} />
 {/if}
 
 <style>
