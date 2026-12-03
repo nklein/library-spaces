@@ -17,6 +17,14 @@
  * whose folder changed is moved, before it is rewritten, so the library follows it (by its hash)
  * and keeps its places on spaces. Files are never deleted.
  *
+ * A book whose edition you change on StoryGraph comes with a new ISBN (or its first). Its old file
+ * is used for it when no book in the export claims that file any more and it's the only one by
+ * the same authors with the same title or, among several such (or when no title is alike, as for
+ * a translation), the same date added, then reading dates. It's moved to the new name and
+ * rewritten, so the item keeps its places on spaces and its tags. A book that fits more than one old file is written as a new book,
+ * and the run lists it. The run also says how many files weren't in the export (listing them when
+ * there are few); they're left as they are.
+ *
  * Files edited by hand (a better cover, notes) are left as they are: the tool records a hash of
  * each file it writes (<out-dir>/.written.json) and doesn't rewrite a file that no longer matches
  * it, though it still moves it. Such a file doesn't get later changes from StoryGraph either; the
@@ -132,7 +140,7 @@ let lastLookup = 0;
 async function coverId(isbn) {
 	if (isbn in coverCache) return coverCache[isbn];
 	let id = null;
-	await new Promise((r) => setTimeout(r, lastLookup + 1000 - Date.now()));
+	await new Promise((r) => setTimeout(r, Math.max(0, lastLookup + 1000 - Date.now())));
 	lastLookup = Date.now();
 	try {
 		const res = await fetch(`https://openlibrary.org/isbn/${isbn}.json`, {
@@ -213,7 +221,17 @@ async function bookFile(row) {
 	const review = reviewText(row.Review ?? '');
 	if (review) lines.push('## Review', '', review, '');
 	if (row['Content Warning Description']) lines.push('## Content warnings', '', reviewText(row['Content Warning Description']), '');
-	return { key: isbn, folder: folderFor(row), name: `${slug(row.Title)}${isbn ? `-${isbn}` : ''}.md`, text: lines.join('\n') };
+	return {
+		key: isbn,
+		folder: folderFor(row),
+		name: `${slug(row.Title)}${isbn ? `-${isbn}` : ''}.md`,
+		text: lines.join('\n'),
+		// For matching an edition change (see the run).
+		title: row.Title,
+		authors: list(row.Authors),
+		added: date(row['Date Added']),
+		readings: readDates(row['Dates Read'] ?? '').join('|')
+	};
 }
 
 // ---- Run ----
@@ -236,38 +254,132 @@ async function put(rel, text) {
 	await rename(tmp, path);
 }
 
-// Existing files anywhere below out-dir, by ISBN/UID and by file name (books without one), so a
-// book is updated, or moved, where it already is.
-const byKey = new Map();
-const byName = new Map();
+// ---- Matching books to files ----
+
+/** Authors compared ignoring order, case and accents. */
+const authorKey = (authors) =>
+	authors
+		.map((a) => a.normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase().trim())
+		.sort()
+		.join('|');
+/** A title compared without its subtitle, a leading article, case or accents. */
+const titleKey = (title) =>
+	title
+		.split(':')[0]
+		.normalize('NFKD')
+		.replace(/[̀-ͯ]/g, '')
+		.toLowerCase()
+		.replace(/^(the|an?)\s+/, '')
+		.replace(/\s+/g, ' ')
+		.trim();
+const unquote = (s) => (s.startsWith('"') ? s.slice(1, -1).replace(/\\(.)/g, '$1') : s);
+
+// Existing files anywhere below out-dir: by ISBN/UID, and by file name (books without one).
+const files = [];
 for (const rel of await readdir(outDir, { recursive: true })) {
 	if (!rel.endsWith('.md') || rel.split('/').some((p) => p.startsWith('.'))) continue;
 	const text = await readFile(join(outDir, rel), 'utf8');
-	const m = text.match(/^(?:isbn|storygraph_uid): "?([^"\n]+)"?$/m);
-	if (m) byKey.set(m[1], rel);
-	byName.set(basename(rel), rel);
+	const field = (k) => text.match(new RegExp(`^${k}: (.*)$`, 'm'))?.[1].trim();
+	const authors = [...(text.match(/^authors:\n((?: {2}- .*\n)*)/m)?.[1] ?? '').matchAll(/^ {2}- (.*)$/gm)].map((m) =>
+		unquote(m[1].trim())
+	);
+	const key = field('isbn') ?? field('storygraph_uid');
+	files.push({
+		rel,
+		name: basename(rel),
+		text,
+		key: key && unquote(key),
+		title: unquote(field('title') ?? ''),
+		authors,
+		added: unquote(field('added') ?? ''),
+		readings: [...(text.match(/^dates_read:\n((?: {2}- .*\n)*)/m)?.[1] ?? '').matchAll(/^ {2}- (.*)$/gm)]
+			.map((m) => unquote(m[1].trim()))
+			.join('|')
+	});
 }
+const byKey = new Map(files.filter((f) => f.key).map((f) => [f.key, f]));
+const byName = new Map(files.map((f) => [f.name, f]));
 
 const rows = parseCsv(await readFile(csvPath, 'utf8')).slice(0, limit);
-const counts = { new: 0, moved: 0, updated: 0, unchanged: 0, edited: 0 };
+const books = [];
+for (const row of rows) books.push(await bookFile(row));
+
 /** File names used in this run: StoryGraph can list a book twice (with no ISBN to tell them apart). */
 const used = new Set();
-const writes = [];
-for (const row of rows) {
-	const book = await bookFile(row);
-	// A book with an ISBN/UID keeps its file's name (its title may have changed); one without is
-	// known only by its name, numbered when the export lists it twice.
-	const keyed = book.key ? byKey.get(book.key) : undefined;
-	let name = keyed ? basename(keyed) : book.name;
-	for (let n = 2; used.has(name); n++) name = book.name.replace(/\.md$/, `-${n}.md`);
+const claim = (base) => {
+	let name = base;
+	for (let n = 2; used.has(name); n++) name = base.replace(/\.md$/, `-${n}.md`);
 	used.add(name);
-	const found = book.key ? keyed : byName.get(name);
+	return name;
+};
+/** Files a book in this export is written to. */
+const claimed = new Set();
+
+// First, books found as they are: by ISBN/UID (keeping the file's name, as the title may have
+// changed), or, without one, by name.
+for (const book of books) {
+	const keyed = book.key ? byKey.get(book.key) : undefined;
+	book.fileName = claim(keyed ? keyed.name : book.name);
+	book.found = book.key ? keyed : byName.get(book.fileName);
+	if (book.found) claimed.add(book.found);
+}
+
+// Then edition changes: a book with a new ISBN (or a first one) whose old file is no longer
+// claimed. Among old files by the same authors, those with the same title, narrowed (if more than
+// one) to those with the same date added, then the same reading dates. A translated edition's
+// title can be entirely different, so with no title alike the dates decide. Only a single fit
+// counts, and at least one of these has to agree.
+const counts = { new: 0, edition: 0, moved: 0, updated: 0, unchanged: 0, edited: 0 };
+const unsure = [];
+for (const book of books) {
+	if (book.found) continue;
+	let fits = files.filter((f) => !claimed.has(f) && authorKey(f.authors) === authorKey(book.authors));
+	let agreed = false;
+	for (const alike of [
+		(f) => titleKey(f.title) === titleKey(book.title),
+		(f) => !!f.added && f.added === book.added,
+		(f) => !!f.readings && f.readings === book.readings
+	]) {
+		const narrower = fits.filter(alike);
+		if (narrower.length) (fits = narrower), (agreed = true);
+		if (agreed && fits.length === 1) break;
+	}
+	if (!agreed) continue;
+	if (fits.length > 1) {
+		unsure.push(`${book.title}: could be ${fits.map((f) => f.rel).join(' or ')}`);
+		continue;
+	}
+	const old = fits[0];
+	if (!old) continue;
+	claimed.add(old);
+	if (written[old.name] !== sha(old.text)) {
+		// Edited by hand: left as it is, and the new edition isn't written beside it.
+		book.skip = true;
+		counts.edited++;
+		console.log(`edited  ${old.rel} (a new edition, ${book.name}, but left as it is)`);
+		continue;
+	}
+	used.delete(book.fileName);
+	book.fileName = claim(book.name);
+	written[book.fileName] = written[old.name];
+	if (book.fileName !== old.name) delete written[old.name];
+	book.found = old;
+	book.edition = true;
+}
+
+// ---- Moving and writing ----
+
+const writes = [];
+for (const book of books) {
+	if (book.skip) continue;
+	const name = book.fileName;
 	const rel = `${book.folder}/${name}`;
-	if (found && found !== rel) {
+	if (book.found && book.found.rel !== rel) {
 		// Moved as it is: the library follows a moved file by its hash, which a rewrite would change.
 		await mkdir(dirname(join(outDir, rel)), { recursive: true });
-		await rename(join(outDir, found), join(outDir, rel));
-		counts.moved++;
+		await rename(join(outDir, book.found.rel), join(outDir, rel));
+		counts[book.edition ? 'edition' : 'moved']++;
+		if (book.edition) console.log(`edition ${book.found.rel} → ${rel}`);
 	}
 	const before = await readFile(join(outDir, rel), 'utf8').catch(() => null);
 	if (before === book.text) {
@@ -280,11 +392,12 @@ for (const row of rows) {
 	} else writes.push({ rel, name, text: book.text, isNew: before === null });
 }
 // Give the library a moment to follow the moves before their files change.
-if (counts.moved && writes.length) await new Promise((r) => setTimeout(r, 10000));
+if ((counts.moved || counts.edition) && writes.length) await new Promise((r) => setTimeout(r, 10000));
 for (const w of writes) {
 	await put(w.rel, w.text);
 	written[w.name] = sha(w.text);
-	counts[w.isNew ? 'new' : 'updated']++;
+	if (w.isNew) counts.new++;
+	else if (!books.some((b) => b.edition && b.fileName === w.name)) counts.updated++;
 	console.log(`${w.isNew ? 'new    ' : 'updated'} ${w.rel}`);
 }
 
@@ -298,6 +411,12 @@ await pruneEmpty(outDir);
 
 await writeFile(writtenPath, JSON.stringify(written, null, '\t') + '\n');
 if (covers) await writeFile(coverCachePath, JSON.stringify(coverCache, null, '\t') + '\n');
+const gone = files.filter((f) => !claimed.has(f));
 console.log(
-	`${rows.length} books: ${counts.new} new, ${counts.moved} moved, ${counts.updated} updated, ${counts.unchanged} unchanged, ${counts.edited} edited by hand`
+	`${rows.length} books: ${counts.new} new, ${counts.edition} new editions, ${counts.moved} moved, ${counts.updated} updated, ${counts.unchanged} unchanged, ${counts.edited} edited by hand`
 );
+for (const u of unsure) console.log(`unsure  ${u} (written as a new book; delete whichever you don't want)`);
+if (gone.length) {
+	console.log(`${gone.length} book file${gone.length === 1 ? ' isn’t' : 's aren’t'} in this export (left as they are)${gone.length > 20 ? '.' : ':'}`);
+	if (gone.length <= 20) for (const f of gone) console.log(`  ${f.rel}`);
+}

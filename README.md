@@ -153,9 +153,12 @@ no dependencies beyond Node.
   `read/<year>/<month>` by the most recent reading, `to-read/<year>/<month>` by date added, and so
   on. Run it again after a new export: books are matched by ISBN, moved if their folder changed
   (the library follows them, so they keep their places on spaces), rewritten only if they changed,
-  and nothing is deleted. Files edited by hand (say, to point `cover` at another edition's) are
-  left alone, though they no longer get StoryGraph's changes; the tool keeps hashes of what it
-  wrote in `<out-dir>/.written.json` to tell.
+  and nothing is deleted. A book whose edition you changed on StoryGraph (a new ISBN) takes over
+  its old file, matched by authors and title (then date added and reading dates, among several or
+  when no title is alike, as for a translation), so it keeps its places on spaces and its tags;
+  files of books no longer in the export are reported. Files edited by hand (say, to point `cover` at another edition's) are left alone,
+  though they no longer get StoryGraph's changes; the tool keeps hashes of what it wrote in
+  `<out-dir>/.written.json` to tell.
 
 Key files: `src/lib/server/{sync,folders,rules,ingest,search,render,db,migrate,ollama,paths}.ts`, settings in `src/env.ts`.
 
