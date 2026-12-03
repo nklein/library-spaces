@@ -133,10 +133,14 @@ no dependencies beyond Node.
 
 - `node tools/storygraph.mjs <StoryGraphExport.csv> <out-dir> [--limit N] [--no-covers]`: one file
   per book (title, authors, ISBN, status, dates, rating, tags, review, links to StoryGraph and Open
-  Library, …), with an Open Library
-  cover linked by cover ID (looked up once per ISBN and cached in `<out-dir>/.covers.json`). Run it
-  again after a new export: books are matched by ISBN, files are rewritten only if they changed, and
-  nothing is deleted. Hand edits to its files are overwritten.
+  Library, …), with an Open Library cover linked by cover ID (looked up once per ISBN, at most one
+  a second, and cached in `<out-dir>/.covers.json`). Books go in folders by status and month:
+  `read/<year>/<month>` by the most recent reading, `to-read/<year>/<month>` by date added, and so
+  on. Run it again after a new export: books are matched by ISBN, moved if their folder changed
+  (the library follows them, so they keep their places on spaces), rewritten only if they changed,
+  and nothing is deleted. Files edited by hand (say, to point `cover` at another edition's) are
+  left alone, though they no longer get StoryGraph's changes; the tool keeps hashes of what it
+  wrote in `<out-dir>/.written.json` to tell.
 
 Key files: `src/lib/server/{sync,folders,rules,ingest,search,render,db,migrate,ollama,paths}.ts`, settings in `src/env.ts`.
 
