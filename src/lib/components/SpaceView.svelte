@@ -139,11 +139,88 @@
 		for (const id of inOrder) positions[id].z = ++z;
 	}
 
-	// World <-> canvas (screen) coordinates.
-	const toWorld = (sx: number, sy: number) => ({
-		x: view.cx + (sx - width / 2) / view.scale,
-		y: view.cy + (sy - height / 2) / view.scale
+	// --- World <-> canvas (screen) coordinates -----------------------------------------------------
+
+	/**
+	 * The hyperbolic view fits the whole plane in a disc of radius alpha (half the canvas's shorter
+	 * side) around the view's center. A world point at distance r from the center is drawn at
+	 * alpha·tanh(r/b) in the same direction, with b = alpha/scale, so the middle is drawn at the
+	 * view's scale as in the flat view and zooming changes how soon things crowd toward the rim.
+	 * Cards keep their shape: each is drawn at one scale, taken at its center, and never smaller
+	 * than MIN_SIDE, so far-off cards still show which way to pan.
+	 */
+	let hyperbolic = $state(false);
+	const MIN_SIDE = 8;
+	/**
+	 * In the hyperbolic view, cards drawn narrower than this are plain markers: too small to read,
+	 * and many more of them than of readable cards. (Width, as all cards have the same one.)
+	 */
+	const MARKER_BELOW = 48;
+	/** How near the rim the pointer reaches into the plane; at the rim itself, atanh is infinite. */
+	const RIM = 0.999999;
+	const alpha = () => Math.min(width, height) / 2;
+
+	// The choice is the browser's, not the space's: read it once on load.
+	$effect(() => {
+		hyperbolic = localStorage.getItem('spaces.hyperbolic') === '1';
 	});
+	function toggleHyperbolic() {
+		hyperbolic = !hyperbolic;
+		localStorage.setItem('spaces.hyperbolic', hyperbolic ? '1' : '0');
+	}
+
+	/** The canvas point where world point (x, y) is drawn under view `v`. */
+	function toScreenIn(v: View, x: number, y: number): Point {
+		const dx = x - v.cx;
+		const dy = y - v.cy;
+		let f = v.scale;
+		if (hyperbolic) {
+			const a = alpha();
+			const r = Math.hypot(dx, dy);
+			if (r && a) f = (a * Math.tanh((r * v.scale) / a)) / r;
+		}
+		return { x: width / 2 + dx * f, y: height / 2 + dy * f };
+	}
+	/** The world point drawn at canvas point (sx, sy) under view `v`. */
+	function toWorldIn(v: View, sx: number, sy: number): Point {
+		const dx = sx - width / 2;
+		const dy = sy - height / 2;
+		let f = 1 / v.scale;
+		if (hyperbolic) {
+			const a = alpha();
+			const R = Math.hypot(dx, dy);
+			if (R && a) f = ((a / v.scale) * Math.atanh(Math.min(R / a, RIM))) / R;
+		}
+		return { x: v.cx + dx * f, y: v.cy + dy * f };
+	}
+	const toWorld = (sx: number, sy: number) => toWorldIn(view, sx, sy);
+	/** Is canvas point `p` inside the hyperbolic disc (always, in the flat view)? */
+	const inDisc = (p: Point) => !hyperbolic || Math.hypot(p.x - width / 2, p.y - height / 2) < alpha() * RIM;
+	const toScreen = (p: Point) => toScreenIn(view, p.x, p.y);
+
+	/**
+	 * The scale of a card `h` tall centered at world point (x, y). In the hyperbolic view the plane
+	 * is squeezed more along the radius (sech²) than around it (tanh(t)/t); a card takes the
+	 * geometric mean, so its area shrinks as the plane's does.
+	 */
+	function cardScale(v: View, x: number, y: number, h: number): number {
+		if (!hyperbolic) return v.scale;
+		const a = alpha();
+		const t = a ? (Math.hypot(x - v.cx, y - v.cy) * v.scale) / a : 0;
+		const k = t ? v.scale * Math.sqrt(Math.tanh(t) / t) / Math.cosh(t) : v.scale;
+		return Math.max(k, MIN_SIDE / Math.min(CARD_WIDTH, h));
+	}
+
+	/** Where a card at `p` (its top-left corner, `h` tall) is drawn: its corner and scale. */
+	function placeIn(v: View, p: Point, h: number): { x: number; y: number; k: number } {
+		if (!hyperbolic) return { ...toScreenIn(v, p.x, p.y), k: v.scale };
+		const cx = p.x + CARD_WIDTH / 2;
+		const cy = p.y + h / 2;
+		const c = toScreenIn(v, cx, cy);
+		const k = cardScale(v, cx, cy, h);
+		return { x: c.x - (k * CARD_WIDTH) / 2, y: c.y - (k * h) / 2, k };
+	}
+
 	const originX = $derived(width / 2 - view.cx * view.scale);
 	const originY = $derived(height / 2 - view.cy * view.scale);
 
@@ -154,14 +231,15 @@
 
 	const clampScale = (s: number) => Math.min(MAX_SCALE, Math.max(MIN_SCALE, s));
 
+	/** The view at `scale` that draws world point `anchor` at canvas point (sx, sy). */
+	function viewWith(scale: number, anchor: Point, sx: number, sy: number): View {
+		const off = toWorldIn({ scale, cx: 0, cy: 0 }, sx, sy);
+		return { scale, cx: anchor.x - off.x, cy: anchor.y - off.y };
+	}
+
 	/** Zoom to `scale`, keeping the world point under canvas point (sx, sy) where it is. */
 	function zoomAt(scale: number, sx: number, sy: number, from = view) {
-		const anchor = {
-			x: from.cx + (sx - width / 2) / from.scale,
-			y: from.cy + (sy - height / 2) / from.scale
-		};
-		const s = clampScale(scale);
-		view = { scale: s, cx: anchor.x - (sx - width / 2) / s, cy: anchor.y - (sy - height / 2) / s };
+		view = viewWith(clampScale(scale), toWorldIn(from, sx, sy), sx, sy);
 	}
 
 	// --- Saving -------------------------------------------------------------------------------
@@ -227,6 +305,40 @@
 		const r = rectOf(id);
 		return { x: r.x + r.w / 2, y: r.y + r.h / 2 };
 	};
+
+	/** Where a card is drawn on the canvas, in either view. */
+	function screenRectOf(id: number) {
+		const h = heights[id] ?? DEFAULT_HEIGHT;
+		const q = placeIn(view, positions[id], h);
+		return { ...q, w: CARD_WIDTH * q.k, h: h * q.k };
+	}
+
+	/** Hyperbolic view: every card's place on the canvas, and whether it's small enough to be a marker. */
+	const hyper = $derived(
+		hyperbolic
+			? new Map(
+					stacked.map((id) => {
+						const r = screenRectOf(id);
+						return [id, { ...r, marker: r.w < MARKER_BELOW }];
+					})
+				)
+			: null
+	);
+	/**
+	 * Hyperbolic view: arrows between the cards as drawn. Only the ends and the control point are
+	 * mapped (the curve between them is left to SVG), which is close enough and cheap.
+	 */
+	const hyperArrows = $derived(
+		hyper
+			? arrowShapes.map(({ arrow, g }) => {
+					const rf = hyper.get(arrow.from_item)!;
+					const rt = hyper.get(arrow.to_item)!;
+					const k = (rf.k + rt.k) / 2;
+					const bend = bendFor(toScreen(g.control), rf, rt);
+					return { arrow, k, g: arrowGeometry({ ...arrow, bend_x: bend.x, bend_y: bend.y }, rf, rt, 6 * k) };
+				})
+			: []
+	);
 
 	/** A free spot for a new card, as close to the middle of the view as possible. */
 	function freeSpot(): { x: number; y: number } {
@@ -309,14 +421,14 @@
 		}
 	}
 
-	/** Cards whose rectangles overlap the world-space rectangle between two corners. */
+	/** Cards drawn overlapping the canvas rectangle between two corners. */
 	function cardsIn(a: { x: number; y: number }, b: { x: number; y: number }): number[] {
 		const left = Math.min(a.x, b.x);
 		const right = Math.max(a.x, b.x);
 		const top = Math.min(a.y, b.y);
 		const bottom = Math.max(a.y, b.y);
 		return placed.filter((id) => {
-			const r = rectOf(id);
+			const r = screenRectOf(id);
 			return r.x < right && r.x + r.w > left && r.y < bottom && r.y + r.h > top;
 		});
 	}
@@ -354,7 +466,8 @@
 	// --- Pointer gestures ---------------------------------------------------------------------
 
 	type Drag =
-		| { kind: 'pan'; sx: number; sy: number; from: typeof view; moved: boolean }
+		// `held` is false while a pan that started outside the hyperbolic disc waits to come inside.
+		| { kind: 'pan'; sx: number; sy: number; from: typeof view; moved: boolean; held: boolean }
 		| { kind: 'zoom'; sx: number; sy: number; from: typeof view; moved: boolean }
 		| { kind: 'bend'; sx: number; sy: number; arrow: SpaceArrow; from: Point; moved: boolean }
 		| {
@@ -375,6 +488,7 @@
 				moved: boolean;
 				anchor: number; // the card under the pointer; it's the one that snaps to the grid
 				last: { x: number; y: number }; // latest pointer position, to re-snap when Shift changes
+				grip: { u: number; v: number }; // where on the anchor card it was grabbed, as fractions
 		  };
 	let drag = $state<Drag | null>(null);
 
@@ -418,9 +532,11 @@
 				const from = Object.fromEntries(ids.map((id) => [id, { ...positions[id] }]));
 				// Grabbed cards come to the front; saved with their positions when let go.
 				raise(ids);
-				drag = { kind: 'cards', sx: p.x, sy: p.y, ids, moved: false, from, anchor: cardId, last: p };
+				const r = screenRectOf(cardId);
+				const grip = { u: (p.x - r.x) / r.w, v: (p.y - r.y) / r.h };
+				drag = { kind: 'cards', sx: p.x, sy: p.y, ids, moved: false, from, anchor: cardId, last: p, grip };
 			} else {
-				drag = { kind: 'pan', sx: p.x, sy: p.y, from: { ...view }, moved: false };
+				drag = { kind: 'pan', sx: p.x, sy: p.y, from: { ...view }, moved: false, held: inDisc(p) };
 			}
 		} else if (tool === 'select') {
 			if (arrow) {
@@ -441,7 +557,7 @@
 				drag = { kind: 'bend', sx: p.x, sy: p.y, arrow, from: g.control, moved: false };
 			} else if (cardId === null) {
 				// Empty canvas: drag to pan; a click cancels a half-made arrow.
-				drag = { kind: 'pan', sx: p.x, sy: p.y, from: { ...view }, moved: false };
+				drag = { kind: 'pan', sx: p.x, sy: p.y, from: { ...view }, moved: false, held: inDisc(p) };
 			} else if (pending === null) {
 				selectedArrows.clear();
 				pending = cardId;
@@ -468,15 +584,25 @@
 		if (!drag.moved && Math.hypot(dx, dy) < 3) return;
 		drag.moved = true;
 		if (drag.kind === 'pan') {
-			view = { ...drag.from, cx: drag.from.cx - dx / drag.from.scale, cy: drag.from.cy - dy / drag.from.scale };
+			// Outside the disc there's no world point to hold on to (they'd all be at the rim, far
+			// away), so the pan takes hold where the pointer first comes inside.
+			if (!drag.held) {
+				if (!inDisc(p)) return;
+				Object.assign(drag, { held: true, sx: p.x, sy: p.y, from: { ...view } });
+				return;
+			}
+			// The world point grabbed stays under the pointer (near the hyperbolic rim, that's a long way).
+			view = viewWith(drag.from.scale, toWorldIn(drag.from, drag.sx, drag.sy), p.x, p.y);
 		} else if (drag.kind === 'sweep') {
 			drag.x = p.x;
 			drag.y = p.y;
-			select([...drag.base, ...cardsIn(toWorld(drag.sx, drag.sy), toWorld(p.x, p.y))], false);
+			select([...drag.base, ...cardsIn({ x: drag.sx, y: drag.sy }, p)], false);
 		} else if (drag.kind === 'bend') {
-			// The curve's middle moves half as far as its control point, so move that twice as far.
+			// The curve's middle moves half as far as its control point, so move that twice as far
+			// (on the canvas: in the hyperbolic view, world distances depend on where you are).
 			const a = drag.arrow;
-			const control = { x: drag.from.x + (2 * dx) / view.scale, y: drag.from.y + (2 * dy) / view.scale };
+			const from = toScreen(drag.from);
+			const control = toWorld(from.x + 2 * dx, from.y + 2 * dy);
 			setBend(a, bendFor(control, rectOf(a.from_item), rectOf(a.to_item)));
 		} else if (drag.kind === 'zoom') {
 			// Drag up to zoom in, down to zoom out, around where the drag started.
@@ -496,6 +622,27 @@
 		if (drag?.kind !== 'cards') return;
 		let dx = (drag.last.x - drag.sx) / view.scale;
 		let dy = (drag.last.y - drag.sy) / view.scale;
+		if (hyperbolic) {
+			// The grabbed card changes size as it moves, so keep the pointer on the same spot of it:
+			// find where its center goes. Its scale depends on that place, but slowly, so repeating
+			// "place it for the scale it has, then take the scale it has there" settles it.
+			const a = drag.from[drag.anchor];
+			const h = heights[drag.anchor] ?? DEFAULT_HEIGHT;
+			const start = { x: a.x + CARD_WIDTH / 2, y: a.y + h / 2 };
+			let c = start;
+			let k = cardScale(view, c.x, c.y, h);
+			for (let i = 0; i < 30; i++) {
+				c = toWorld(
+					drag.last.x - (drag.grip.u - 0.5) * CARD_WIDTH * k,
+					drag.last.y - (drag.grip.v - 0.5) * h * k
+				);
+				const next = cardScale(view, c.x, c.y, h);
+				if (Math.abs(next - k) < 1e-4 * k) break;
+				k = next;
+			}
+			dx = c.x - start.x;
+			dy = c.y - start.y;
+		}
 		if (snap) {
 			const a = drag.from[drag.anchor];
 			dx = Math.round((a.x + dx) / SNAP) * SNAP - a.x;
@@ -764,9 +911,7 @@
 
 	/** Where a card on space `st` appears on screen, and at what scale. */
 	function screenOf(st: SpaceState, id: number) {
-		const p = st.positions[id];
-		const k = st.view.scale;
-		return { x: (p.x - st.view.cx) * k + width / 2, y: (p.y - st.view.cy) * k + height / 2, k };
+		return placeIn(st.view, st.positions[id], heights[id] ?? DEFAULT_HEIGHT);
 	}
 
 	/** Stacking rank of each card on a space, 0 = bottom. */
@@ -806,7 +951,8 @@
 				ra && rb ? { x: lerp(ra.x, rb.x, s), y: lerp(ra.y, rb.y, s), k: lerp(ra.k, rb.k, s) } : (ra ?? rb)!;
 			const opacity = inA && inB ? 1 : inA ? fadeOut : fadeIn;
 			const z = inA && inB ? lerp(rankA.get(id)!, rankB.get(id)!, s) : inA ? rankA.get(id)! : rankB.get(id)!;
-			return { id, ...r, opacity, z };
+			const marker = hyperbolic && CARD_WIDTH * r.k < MARKER_BELOW;
+			return { id, ...r, opacity, z, marker };
 		});
 		cards.sort((p, q) => p.z - q.z);
 		const rect = new Map(
@@ -838,14 +984,24 @@
 				pairs.push([x, y]);
 			}
 		}
-		const scaled = (x: SpaceArrow, k: number): SpaceArrow => ({
-			...x,
-			bend_x: x.bend_x === null ? null : x.bend_x * k,
-			bend_y: x.bend_y === null ? null : x.bend_y * k
-		});
 		const screenRect = (st: SpaceState, id: number) => {
 			const r = screenOf(st, id);
 			return { x: r.x, y: r.y, w: CARD_WIDTH * r.k, h: (heights[id] ?? DEFAULT_HEIGHT) * r.k };
+		};
+		/**
+		 * An arrow with its bend as drawn on space `st`: the world bend scaled, or in the hyperbolic
+		 * view, wherever its control point is drawn.
+		 */
+		const scaled = (x: SpaceArrow, st: SpaceState): SpaceArrow => {
+			if (!hyperbolic) {
+				const k = st.view.scale;
+				return { ...x, bend_x: x.bend_x === null ? null : x.bend_x * k, bend_y: x.bend_y === null ? null : x.bend_y * k };
+			}
+			const worldRect = (id: number) => ({ ...st.positions[id], w: CARD_WIDTH, h: heights[id] ?? DEFAULT_HEIGHT });
+			const g = arrowGeometry(x, worldRect(x.from_item), worldRect(x.to_item));
+			const c = toScreenIn(st.view, g.control.x, g.control.y);
+			const b = bendFor(c, screenRect(st, x.from_item), screenRect(st, x.to_item));
+			return { ...x, bend_x: b.x, bend_y: b.y };
 		};
 		type Drawn = { key: string; d: string; style: ArrowStyle; reversed: boolean; opacity: number; k: number; sel?: boolean };
 		// Selected arrows belong to the space being left (A); they stay highlighted while they go.
@@ -855,8 +1011,8 @@
 			const rf = rect.get(x.from_item)!;
 			const rt = rect.get(x.to_item)!;
 			const k = (rf.k + rt.k) / 2;
-			const ca = arrowGeometry(scaled(x, a.view.scale), screenRect(a, x.from_item), screenRect(a, x.to_item), 6 * a.view.scale).control;
-			const cb = arrowGeometry(scaled(y, b.view.scale), screenRect(b, y.from_item), screenRect(b, y.to_item), 6 * b.view.scale).control;
+			const ca = arrowGeometry(scaled(x, a), screenRect(a, x.from_item), screenRect(a, x.to_item), 6 * a.view.scale).control;
+			const cb = arrowGeometry(scaled(y, b), screenRect(b, y.from_item), screenRect(b, y.to_item), 6 * b.view.scale).control;
 			const control = { x: lerp(ca.x, cb.x, s), y: lerp(ca.y, cb.y, s) };
 			const bend = bendFor(control, rf, rt);
 			const g = arrowGeometry({ ...x, bend_x: bend.x, bend_y: bend.y }, rf, rt, 6 * k);
@@ -871,7 +1027,7 @@
 			const rf = rect.get(x.from_item)!;
 			const rt = rect.get(x.to_item)!;
 			const k = (rf.k + rt.k) / 2;
-			const g = arrowGeometry(scaled(x, st.view.scale), rf, rt, 6 * k);
+			const g = arrowGeometry(scaled(x, st), rf, rt, 6 * k);
 			drawn.push({ key: `${tag}${x.id}`, d: g.d, style: x.style, reversed: false, opacity, k, sel: st === a && sel(x) });
 		};
 		for (const x of listA) if (!matchedA.has(x)) lone(x, a, fadeOut, 'a');
@@ -957,6 +1113,7 @@
 	class:dragging={drag?.moved}
 	class:panning={drag?.kind === 'pan'}
 	class:making={tool === 'arrow' && pending !== null}
+	class:hyperbolic
 	bind:this={canvas}
 	bind:clientWidth={width}
 	bind:clientHeight={height}
@@ -974,16 +1131,27 @@
 		<!-- Between two spaces: everything in screen coordinates, blended. -->
 		<div class="blend" aria-hidden="true">
 			{#each blend.cards as c (c.id)}
-				<div
-					class="placed"
-					class:selected={selected.has(c.id)}
-					style:transform="translate({c.x}px, {c.y}px) scale({c.k})"
-					style:opacity={c.opacity}
-					style:width="{CARD_WIDTH}px"
-					bind:offsetHeight={heights[c.id]}
-				>
-					<ItemCard item={itemById.get(c.id)!} />
-				</div>
+				{#if c.marker}
+					<div
+						class="placed marker"
+						class:selected={selected.has(c.id)}
+						style:transform="translate({c.x}px, {c.y}px)"
+						style:opacity={c.opacity}
+						style:width="{CARD_WIDTH * c.k}px"
+						style:height="{(heights[c.id] ?? DEFAULT_HEIGHT) * c.k}px"
+					></div>
+				{:else}
+					<div
+						class="placed"
+						class:selected={selected.has(c.id)}
+						style:transform="translate({c.x}px, {c.y}px) scale({c.k})"
+						style:opacity={c.opacity}
+						style:width="{CARD_WIDTH}px"
+						bind:offsetHeight={heights[c.id]}
+					>
+						<ItemCard item={itemById.get(c.id)!} />
+					</div>
+				{/if}
 			{/each}
 			<svg class="arrows" width="1" height="1">
 				<defs>
@@ -1008,6 +1176,79 @@
 						/>
 					</g>
 				{/each}
+			</svg>
+		</div>
+	{:else if hyper}
+		<!-- Hyperbolic view: each card placed and sized on the canvas by itself. -->
+		<div class="hyper">
+			<div class="rim" style:width="{2 * alpha()}px" style:height="{2 * alpha()}px"></div>
+			{#each stacked as id (id)}
+				{@const item = itemById.get(id)!}
+				{@const q = hyper.get(id)!}
+				{#if q.marker}
+					<div
+						class="placed marker"
+						class:selected={selected.has(id)}
+						class:pending={pending === id}
+						data-card={id}
+						style:transform="translate({q.x}px, {q.y}px)"
+						style:width="{q.w}px"
+						style:height="{q.h}px"
+						role="group"
+						aria-label={item.title}
+						title={item.title}
+					></div>
+				{:else}
+					<div
+						class="placed"
+						class:selected={selected.has(id)}
+						class:pending={pending === id}
+						data-card={id}
+						style:transform="translate({q.x}px, {q.y}px) scale({q.k})"
+						style:width="{CARD_WIDTH}px"
+						bind:offsetHeight={heights[id]}
+						role="group"
+						aria-label={item.title}
+					>
+						<ItemCard {item} title="Double-click to open" />
+					</div>
+				{/if}
+			{/each}
+
+			<!-- Arrows, in canvas pixels: line widths follow the cards they join. -->
+			<svg class="arrows" width="1" height="1" aria-hidden="true">
+				<defs>
+					{#each ['head', 'head-sel'] as m (m)}
+						<marker id="{m}-h{current}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+							<path d="M0,0 L10,5 L0,10 z" class={m} />
+						</marker>
+					{/each}
+				</defs>
+				{#each hyperArrows as { arrow, g, k } (arrow.id)}
+					{@const sel = selectedArrows.has(arrow.id)}
+					{@const head = `url(#${sel ? 'head-sel' : 'head'}-h${current})`}
+					<g class="arrow" class:sel data-arrow={arrow.id}>
+						<path class="hit" d={g.d} stroke-width={14} />
+						<path
+							class="line"
+							d={g.d}
+							style:stroke-width="{2 * k}px"
+							stroke-dasharray={isDashed(arrow.style) ? `${8 * k} ${6 * k}` : undefined}
+							marker-end={headAtEnd(arrow.style) ? head : undefined}
+							marker-start={headAtStart(arrow.style) ? head : undefined}
+						/>
+						{#if sel && (tool === 'grab' || tool === 'arrow')}
+							<circle class="handle" cx={g.handle.x} cy={g.handle.y} r={6} stroke-width={2}>
+								<title>Drag to bend; double-click to straighten</title>
+							</circle>
+						{/if}
+					</g>
+				{/each}
+				{#if tool === 'arrow' && pending !== null && hover && hyper.has(pending)}
+					{@const r = hyper.get(pending)!}
+					{@const h = toScreen(hover)}
+					<line class="rubber" x1={r.x + r.w / 2} y1={r.y + r.h / 2} x2={h.x} y2={h.y} />
+				{/if}
 			</svg>
 		</div>
 	{:else}
@@ -1144,6 +1385,19 @@
 				{/if}
 			</div>
 		{/each}
+		<div class="sep"></div>
+		<button
+			class="tool"
+			aria-pressed={hyperbolic}
+			title="Hyperbolic view: the whole space fits in a disc; cards shrink toward its rim the farther they are from the middle"
+			aria-label="Hyperbolic view"
+			onclick={toggleHyperbolic}
+		>
+			<svg viewBox="0 0 24 24" aria-hidden="true">
+				<circle cx="12" cy="12" r="9" />
+				<path d="M12 3v18M3 12h18M6 5.5c3 3.5 3 9.5 0 13M18 5.5c-3 3.5-3 9.5 0 13" />
+			</svg>
+		</button>
 	</div>
 
 	<div class="corner" data-ui>
@@ -1341,7 +1595,20 @@
 	.space-tag[aria-pressed='true'] { background: var(--accent); border-color: var(--accent); color: var(--bg); }
 	.space-tag:disabled { opacity: 1; cursor: default; }
 	.blend { position: absolute; inset: 0; pointer-events: none; }
-	.blend .placed { left: 0; top: 0; transform-origin: 0 0; }
+	.blend .placed, .hyper .placed { left: 0; top: 0; transform-origin: 0 0; }
+	.hyper { position: absolute; inset: 0; }
+	.canvas.hyperbolic { background-image: none; }
+	/* The disc everything in the hyperbolic view is drawn in. */
+	.rim {
+		position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); border-radius: 50%;
+		border: 1px dashed var(--border); pointer-events: none;
+	}
+	.placed.marker {
+		background: var(--surface); border: 1px solid var(--card-border, var(--border)); border-radius: 3px;
+		box-shadow: 0 1px 2px rgb(0 0 0 / 0.1);
+	}
+	.placed.marker.selected, .placed.marker.pending { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+	.sep { height: 1px; margin: 0.15rem 0.3rem; background: var(--border); }
 
 	.dial {
 		position: absolute; top: 0; right: 0; bottom: 0; width: var(--dial); z-index: 3;
