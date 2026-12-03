@@ -20,6 +20,7 @@
 			if (data.kind) p.set('kind', data.kind);
 			if (data.dir) p.set('dir', data.dir);
 			if (data.flat) p.set('flat', '1');
+			for (const t of data.tags) p.append('tag', t);
 		}
 		return `/?${p}`;
 	}

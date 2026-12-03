@@ -41,6 +41,19 @@ export function allFolders(items: Pick<Item, 'kind' | 'folder' | 'file_path' | '
 	return [...out].sort((a, b) => a.localeCompare(b));
 }
 
+/** Names in order: ignoring case and accents, numbers by value ("Part 2" before "Part 10"). */
+const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+export const compareNames = (a: string, b: string) => collator.compare(a, b);
+
+/** A title as it's sorted: without a leading article, so "The Complete Stories" goes under C. */
+export const sortTitle = (title: string) => title.trim().replace(/^(the|an?)\s+(?=\S)/i, '');
+
+/** Items by title, A–Z: how the library lists them everywhere. */
+export function byTitle<T extends Pick<Item, 'id' | 'title'>>(items: T[]): T[] {
+	const key = new Map(items.map((i) => [i, sortTitle(i.title)]));
+	return [...items].sort((a, b) => compareNames(key.get(a)!, key.get(b)!) || compareNames(a.title, b.title) || a.id - b.id);
+}
+
 /** True if `folder` is `dir` or below it. */
 export const inside = (folder: string, dir: string) =>
 	!dir || folder === dir || folder.startsWith(`${dir}/`);
@@ -71,8 +84,8 @@ export function browse(items: Item[], dir: string): { folders: Folder[]; items: 
 		}
 	}
 	return {
-		folders: [...folders.values()].sort((a, b) => a.name.localeCompare(b.name)),
-		items: here.sort((a, b) => a.title.localeCompare(b.title))
+		folders: [...folders.values()].sort((a, b) => compareNames(a.name, b.name)),
+		items: byTitle(here)
 	};
 }
 

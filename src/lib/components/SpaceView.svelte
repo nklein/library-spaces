@@ -427,6 +427,17 @@
 		}
 	}
 
+	/** Put items on the space (those not on it yet), each in the next free spot, saved together. */
+	function addItems(list: Item[]) {
+		const ids: number[] = [];
+		for (const item of list) {
+			if (item.id in positions) continue;
+			positions[item.id] = { ...freeSpot(), z: topZ() + 1 };
+			ids.push(item.id);
+		}
+		if (ids.length) savePositions(ids);
+	}
+
 	/** Put a folder on the space as a card (its folder item is made if needed), or take it off. */
 	async function toggleFolder(path: string, add: boolean) {
 		let item = allItems.find((i) => i.kind === 'folder' && folderPathOf(i) === path);
@@ -1626,7 +1637,7 @@
 
 	{#if tool === 'folder'}
 		<div class="panel" data-ui>
-			<FolderPicker items={allItems} {inSpace} ontoggle={toggleItem} onfolder={toggleFolder} />
+			<FolderPicker items={allItems} {inSpace} ontoggle={toggleItem} onaddall={addItems} onfolder={toggleFolder} />
 		</div>
 	{:else if !placed.length}
 		<p class="hint" data-ui>
@@ -1862,7 +1873,8 @@
 	}
 	.placed :global(.item) { box-shadow: 0 1px 3px rgb(0 0 0 / 0.08); }
 
-	.panel { position: absolute; inset: 0; overflow: auto; background: var(--bg); cursor: default; user-select: text; }
+	/* Short of the dial, which would cover its scrollbar. */
+	.panel { position: absolute; inset: 0 var(--dial) 0 0; overflow: auto; background: var(--bg); cursor: default; user-select: text; }
 	.hint { position: absolute; left: 50%; top: 40%; transform: translateX(-50%); margin: 0; color: var(--muted); }
 
 	.palette {

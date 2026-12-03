@@ -1,4 +1,4 @@
-import { browse, folderOf, inside, type Folder } from '#lib/browse.ts';
+import { browse, byTitle, folderOf, inside, type Folder } from '#lib/browse.ts';
 import { countKinds, listShownItems } from '#lib/server/db.ts';
 import {
 	defaultSpace,
@@ -12,6 +12,7 @@ import {
 import { KINDS, type ItemKind, type SpaceData } from '#lib/types.ts';
 import { error, fail, redirect } from '@sveltejs/kit';
 import { cleanFolder } from '#lib/browse.ts';
+import { cleanTags, hasAllTags, tagOptions } from '#lib/tags.ts';
 import { ensureFolder, folderItem, removeFolder } from '#lib/server/folders.ts';
 import type { Actions, PageServerLoad } from './$types';
 
@@ -57,14 +58,20 @@ export const load: PageServerLoad = ({ url }) => {
 	const kind = (KINDS as readonly string[]).includes(k ?? '') ? (k as ItemKind) : undefined;
 	const dir = (url.searchParams.get('dir') ?? '').replace(/^\/+|\/+$/g, '');
 	const flat = url.searchParams.get('flat') === '1';
+	const tags = cleanTags(url.searchParams.getAll('tag'));
 	const all = kind ? shown.filter((i) => i.kind === kind) : shown;
-	if (flat) {
-		// Everything at or below the current folder, newest first, without folder cards.
-		const items = all.filter((i) => i.kind !== 'folder' && inside(folderOf(i), dir));
-		return { view, kind, dir, flat, folders: [] as Folder[], items, counts };
+	// Everything at or below the current folder, by title, without folder cards.
+	const below = byTitle(all.filter((i) => i.kind !== 'folder' && inside(folderOf(i), dir)));
+	if (tags.length) {
+		// Filtering by tag looks below the folder too, as without Folders: matches are usually
+		// spread over subfolders. The breadcrumbs widen it.
+		const items = below.filter((i) => hasAllTags(i.tags, tags));
+		return { view, kind, dir, flat, tags, tagOptions: tagOptions(items, tags), folders: [] as Folder[], items, counts };
 	}
+	const options = tagOptions(below, []);
+	if (flat) return { view, kind, dir, flat, tags, tagOptions: options, folders: [] as Folder[], items: below, counts };
 	const { folders, items } = browse(all, dir);
-	return { view, kind, dir, flat, folders, items, counts };
+	return { view, kind, dir, flat, tags, tagOptions: options, folders, items, counts };
 };
 
 export const actions: Actions = {

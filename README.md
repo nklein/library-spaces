@@ -84,6 +84,8 @@ Open http://localhost:5180.
   the item page shows the original.
 - **Library** (`/`): grid, list and by-type views, filterable by type. All of them browse by
   folder; the Folders switch turns that off to show everything at and below the current folder.
+  Everything is listed by title, A–Z, numbers by value and ignoring a leading "The", "A" or
+  "An" ("The Complete Stories" goes under C).
   Links and notes can be *shown* in any folder (a virtual folder kept in the database; a note's
   file stays in `data/files/notes/`): set it on the Add forms, with "+ Link here" / "+ Note here"
   in a folder, or "Shown in folder" on the item page. Folders exist as long as something appears
@@ -124,6 +126,13 @@ Open http://localhost:5180.
   `CHAT_MODEL` and streams the answer, with citations, as it is written (`POST /search/ask`,
   newline-delimited JSON). Stop cancels the request in Ollama, and a new question cancels any
   unfinished one, since Ollama answers one request at a time.
+- **Tags**: every item can have tags, shown and edited on its item page (not on cards, to keep
+  them small). A Markdown file's front matter `tags` count too; they're outlined and can only be
+  changed in the file. Clicking a tag opens the Grid of the item's folder showing what has it,
+  there and below (the breadcrumbs widen it). Grid, List and By type filter by tags ("Filter by
+  tag…", then "And tag…" to narrow), and so does the 📁 panel on a space, where
+  ⌘A adds everything it shows (say, everything with the chosen tags) to the space. The filter is
+  part of the page's address, so bookmarks and the Library link keep it.
 - **Copy and paste between spaces**: ⌘C copies the selected cards with their layout and the arrows
   between them (⌘X does too, then takes them off the space); ⌘V puts them back where they were,
   and selects them. On another space they keep those places if nothing's there and they're near

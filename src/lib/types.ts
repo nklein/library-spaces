@@ -13,7 +13,8 @@ export interface Item {
 	mime: string | null;
 	file_path: string | null;
 	content: string;
-	tags: string;
+	/** Its tags: added on the item page, or from a Markdown file's front matter. */
+	tags: string[];
 	created_at: string;
 	/** SHA-256 (hex) of the bytes that were indexed; the file may have changed since. */
 	sha256: string | null;

@@ -22,8 +22,16 @@ db.exec(`
 		mime       TEXT,
 		file_path  TEXT,          -- path relative to data/files (may be a symlink or under one)
 		content    TEXT NOT NULL, -- text that has no file: link pages, image descriptions ('' for text files)
-		tags       TEXT NOT NULL DEFAULT '',
+		tags       TEXT NOT NULL DEFAULT '', -- unused: item tags are in item_tags
 		created_at TEXT NOT NULL DEFAULT (datetime('now'))
+	);
+	-- Tags on items: added on the item page, or (from_file) read from a Markdown file's front
+	-- matter, which re-indexing the file replaces.
+	CREATE TABLE IF NOT EXISTS item_tags (
+		item_id   INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+		tag       TEXT NOT NULL COLLATE NOCASE,
+		from_file INTEGER NOT NULL DEFAULT 0,
+		PRIMARY KEY (item_id, tag)
 	);
 	CREATE TABLE IF NOT EXISTS chunks (
 		id      INTEGER PRIMARY KEY,
@@ -182,10 +190,46 @@ export function hasVectorTable() {
 export function listItems(kind?: ItemKind): Item[] {
 	// `content` here is only the preview; getItem has the stored text, if any.
 	const sql = `SELECT id, kind, title, source, mime, file_path, folder, cover,
-		coalesce(preview, substr(content, 1, 400)) AS content, tags, created_at
+		coalesce(preview, substr(content, 1, 400)) AS content, created_at
 		FROM items WHERE removed_at IS NULL ${kind ? 'AND kind = ?' : ''} ORDER BY created_at DESC, id DESC`;
-	return (kind ? db.prepare(sql).all(kind) : db.prepare(sql).all()) as Item[];
+	const items = (kind ? db.prepare(sql).all(kind) : db.prepare(sql).all()) as Item[];
+	const tags = new Map<number, string[]>();
+	for (const r of db.prepare(`SELECT item_id, tag FROM item_tags ORDER BY tag`).all() as { item_id: number; tag: string }[])
+		(tags.get(r.item_id) ?? tags.set(r.item_id, []).get(r.item_id)!).push(r.tag);
+	for (const i of items) i.tags = tags.get(i.id) ?? [];
+	return items;
 }
+
+/** An item's tags, those from its file's front matter marked. */
+export function itemTags(id: number): { tag: string; fromFile: boolean }[] {
+	return (
+		db.prepare(`SELECT tag, from_file FROM item_tags WHERE item_id = ? ORDER BY from_file DESC, tag`).all(id) as {
+			tag: string;
+			from_file: number;
+		}[]
+	).map((r) => ({ tag: r.tag, fromFile: !!r.from_file }));
+}
+
+/**
+ * Set an item's tags of one kind: from its file (front matter) or added by hand. A tag added by
+ * hand that the file has too is kept as the file's.
+ */
+export function setItemTags(id: number, tags: string[], fromFile: boolean) {
+	db.transaction(() => {
+		db.prepare(`DELETE FROM item_tags WHERE item_id = ? AND from_file = ?`).run(id, fromFile ? 1 : 0);
+		const add = db.prepare(
+			fromFile
+				? `INSERT INTO item_tags (item_id, tag, from_file) VALUES (?, ?, 1)
+				   ON CONFLICT (item_id, tag) DO UPDATE SET from_file = 1`
+				: `INSERT OR IGNORE INTO item_tags (item_id, tag, from_file) VALUES (?, ?, 0)`
+		);
+		for (const t of tags) add.run(id, t);
+	})();
+}
+
+/** Every tag used on items, for suggestions. */
+export const allItemTags = () =>
+	db.prepare(`SELECT DISTINCT tag FROM item_tags ORDER BY tag`).pluck().all() as string[];
 
 /**
  * Items as the library shows them: those whose files can't be found right now (say a linked
@@ -209,7 +253,9 @@ export function setItemFolder(id: number, folder: string | null) {
 }
 
 export function getItem(id: number): Item | undefined {
-	return db.prepare(`SELECT * FROM items WHERE id = ?`).get(id) as Item | undefined;
+	const item = db.prepare(`SELECT * FROM items WHERE id = ?`).get(id) as Item | undefined;
+	if (item) item.tags = itemTags(id).map((t) => t.tag);
+	return item;
 }
 
 export function kindCounts(): Record<string, number> {

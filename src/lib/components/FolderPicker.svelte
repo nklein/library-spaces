@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { browse, crumbsFor, folderOf, folderPathOf, inside, subfolderOf, type Folder } from '#lib/browse.ts';
+	import { browse, byTitle, crumbsFor, folderOf, folderPathOf, inside, subfolderOf, type Folder } from '#lib/browse.ts';
+	import { hasAllTags, tagOptions } from '#lib/tags.ts';
 	import { KINDS, type Item } from '#lib/types.ts';
 	import ItemCard from './ItemCard.svelte';
 
@@ -11,23 +12,33 @@
 		items,
 		inSpace,
 		ontoggle,
+		onaddall,
 		onfolder
 	}: {
 		items: Item[];
 		inSpace: Set<number>;
 		ontoggle: (item: Item, add: boolean) => void;
+		/** Put all of these on the space (⌘A: everything shown). */
+		onaddall: (items: Item[]) => void;
 		/** Put a folder on the space as a card, or take it off. */
 		onfolder: (path: string, add: boolean) => void;
 	} = $props();
 
 	let dir = $state('');
 	let flat = $state(false);
+	/** Showing only items with all of these tags, at and below the folder. */
+	let tags = $state<string[]>([]);
 
+	const below = $derived(items.filter((i) => i.kind !== 'folder' && inside(folderOf(i), dir)));
+	// By title, A–Z, like the rest of the library (browse sorts its own).
 	const shown = $derived(
-		flat
-			? { folders: [] as Folder[], items: items.filter((i) => i.kind !== 'folder' && inside(folderOf(i), dir)) }
-			: browse(items, dir)
+		tags.length
+			? { folders: [] as Folder[], items: byTitle(below.filter((i) => hasAllTags(i.tags, tags))) }
+			: flat
+				? { folders: [] as Folder[], items: byTitle(below) }
+				: browse(items, dir)
 	);
+	const options = $derived(tagOptions(tags.length ? shown.items : below, tags));
 	const grouped = $derived(
 		KINDS.map((k) => ({ kind: k, items: shown.items.filter((i) => i.kind === k) })).filter(
 			(g) => g.items.length
@@ -43,7 +54,18 @@
 	function toggle(item: Item) {
 		ontoggle(item, !inSpace.has(item.id));
 	}
+
+	/** ⌘A adds every item shown (not folder cards), e.g. everything with the chosen tags. */
+	function onkeydown(e: KeyboardEvent) {
+		if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== 'a') return;
+		// Not while typing; the tag menu may still have focus after choosing a tag, which is fine.
+		if ((e.target as Element).closest?.('input, textarea, [contenteditable]')) return;
+		e.preventDefault();
+		onaddall(shown.items);
+	}
 </script>
+
+<svelte:window {onkeydown} />
 
 <div class="picker">
 	<div class="bar">
@@ -64,7 +86,29 @@
 			<span class="track" aria-hidden="true"><span class="knob"></span></span>
 			Folders
 		</button>
-		<span class="muted small">Click an item to add it to this space or take it off.</span>
+		<span class="muted small">Click an item to add it to this space or take it off; ⌘A adds everything shown.</span>
+		{#if tags.length || options.length}
+			<div class="tag-filter">
+				{#each tags as t (t)}
+					<button class="tag" title="Stop filtering by {t}" onclick={() => (tags = tags.filter((x) => x !== t))}
+						>{t} <span aria-hidden="true">×</span></button
+					>
+				{/each}
+				{#if options.length}
+					<select
+						aria-label="Filter by tag"
+						onchange={(e) => {
+							const t = e.currentTarget.value;
+							e.currentTarget.value = '';
+							if (t) tags = [...tags, t];
+						}}
+					>
+						<option value="">{tags.length ? 'And tag…' : 'Filter by tag…'}</option>
+						{#each options as o (o.tag)}<option value={o.tag}>{o.tag} ({o.count})</option>{/each}
+					</select>
+				{/if}
+			</div>
+		{/if}
 	</div>
 
 	{#if shown.folders.length}
@@ -94,7 +138,7 @@
 					{@const on = inSpace.has(item.id)}
 					<ItemCard
 						{item}
-						folder={flat ? subfolderOf(item, dir) : ''}
+						folder={flat || tags.length ? subfolderOf(item, dir) : ''}
 						class={on ? 'on' : 'off'}
 						role="checkbox"
 						aria-checked={on}
@@ -123,6 +167,13 @@
 	.toggle[aria-checked='true'] .track { background: var(--accent); }
 	.toggle[aria-checked='true'] .knob { transform: translateX(0.9rem); }
 	.small { font-size: 0.85rem; }
+	.tag-filter { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; font-size: 0.85rem; }
+	.tag-filter .tag {
+		padding: 0.1rem 0.55rem; border: 0; border-radius: 999px; color: var(--text); font-size: 0.85rem;
+		background: color-mix(in srgb, var(--accent) 14%, transparent); cursor: pointer;
+	}
+	.tag-filter .tag span { color: var(--muted); }
+	.tag-filter select { width: auto; max-width: 16rem; padding: 0.2rem 0.4rem; font-size: 0.85rem; }
 	.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 1rem; }
 	.folders { margin-bottom: 1.5rem; }
 	.folder-card { display: flex; flex-direction: column; gap: 0.4rem; color: var(--text); }

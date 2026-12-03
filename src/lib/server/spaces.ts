@@ -7,6 +7,7 @@ import {
 	type SpaceCard,
 	type SpaceOp
 } from '#lib/types.ts';
+import { cleanTags } from '#lib/tags.ts';
 
 type SpaceRow = Omit<Space, 'tags'>;
 
@@ -67,18 +68,6 @@ export function spaceArrows(spaceId: number): SpaceArrow[] {
 			`SELECT id, from_item, to_item, style, bend_x, bend_y FROM space_arrows WHERE space_id = ?`
 		)
 		.all(spaceId) as SpaceArrow[];
-}
-
-/** Tidy tags: trimmed, no leading #, no duplicates (ignoring case), at most 50 of 50 chars. */
-export function cleanTags(tags: unknown): string[] {
-	if (!Array.isArray(tags)) throw new Error('Bad tags.');
-	const seen = new Map<string, string>();
-	for (const t of tags) {
-		if (typeof t !== 'string') throw new Error('Bad tags.');
-		const tag = t.trim().replace(/^#+/, '').trim().slice(0, 50);
-		if (tag && !seen.has(tag.toLowerCase())) seen.set(tag.toLowerCase(), tag);
-	}
-	return [...seen.values()].slice(0, 50);
 }
 
 function cleanName(name: unknown): string {

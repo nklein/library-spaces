@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
 	import { enhance } from '$app/forms';
+	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { crumbsFor, subfolderOf as relativeFolder, type Folder } from '#lib/browse.ts';
 	import { KINDS, type Item, type ItemKind } from '#lib/types.ts';
@@ -17,6 +18,10 @@
 			kind?: ItemKind;
 			dir: string;
 			flat: boolean;
+			/** Showing only items with all of these tags. */
+			tags: string[];
+			/** Tags that would narrow what's shown, with how many items shown have each. */
+			tagOptions: { tag: string; count: number }[];
 			folders: Folder[];
 			items: Item[];
 			counts: Record<string, number>;
@@ -31,8 +36,8 @@
 	let naming = $state(false);
 	const folderName = $derived(data.dir.split('/').at(-1));
 
-	/** A link to this page with some settings changed; the others (view, type, folder) carry over. */
-	function href(params: { kind?: string | null; dir?: string; flat?: boolean }) {
+	/** A link to this page with some settings changed; the others (view, type, folder, tags) carry over. */
+	function href(params: { kind?: string | null; dir?: string; flat?: boolean; tags?: string[] }) {
 		const p = new URLSearchParams({ view: data.view });
 		const kind = params.kind === undefined ? data.kind : params.kind;
 		const dir = params.dir ?? data.dir;
@@ -40,8 +45,11 @@
 		if (kind) p.set('kind', kind);
 		if (dir) p.set('dir', dir);
 		if (flat) p.set('flat', '1');
+		for (const t of params.tags ?? data.tags) p.append('tag', t);
 		return `/?${p}`;
 	}
+	/** Items are shown with the subfolder they're in when what's below the folder is shown too. */
+	const below = $derived(data.flat || data.tags.length > 0);
 
 	const crumbs = $derived(crumbsFor(data.dir));
 	const subfolderOf = (item: Item) => relativeFolder(item, data.dir);
@@ -55,13 +63,13 @@
 </script>
 
 {#snippet card(item: Item)}
-	<ItemCard {item} href="/item/{item.id}/" folder={data.flat ? subfolderOf(item) : ''} />
+	<ItemCard {item} href="/item/{item.id}/" folder={below ? subfolderOf(item) : ''} />
 {/snippet}
 
 {#snippet row(item: Item)}
 	<a class="row" href="/item/{item.id}/">
 		<span class="kind">{item.kind}</span>
-		<span class="title">{#if data.flat && subfolderOf(item)}<span class="muted">{subfolderOf(item)}/</span>{/if}{item.title}</span>
+		<span class="title">{#if below && subfolderOf(item)}<span class="muted">{subfolderOf(item)}/</span>{/if}{item.title}</span>
 		<span class="muted date">{item.created_at.slice(0, 10)}</span>
 	</a>
 {/snippet}
@@ -86,6 +94,25 @@
 			{/if}
 		{/each}
 	</div>
+	{#if data.tags.length || data.tagOptions.length}
+		<div class="tag-filter">
+			{#each data.tags as t (t)}
+				<a class="tag" href={href({ tags: data.tags.filter((x) => x !== t) })} title="Stop filtering by {t}">{t} <span aria-hidden="true">×</span></a>
+			{/each}
+			{#if data.tagOptions.length}
+				<select
+					aria-label="Filter by tag"
+					onchange={(e) => {
+						const t = e.currentTarget.value;
+						if (t) void goto(href({ tags: [...data.tags, t] }));
+					}}
+				>
+					<option value="">{data.tags.length ? 'And tag…' : 'Filter by tag…'}</option>
+					{#each data.tagOptions as o (o.tag)}<option value={o.tag}>{o.tag} ({o.count})</option>{/each}
+				</select>
+			{/if}
+		</div>
+	{/if}
 </div>
 
 {#if total === 0}
@@ -142,7 +169,9 @@
 	{#if error}<p class="error small">{error}</p>{/if}
 
 	{#if !data.folders.length && !data.items.length}
-		<p class="muted">Nothing here{data.kind ? ` of type ${data.kind}` : ''}.</p>
+		<p class="muted">
+			Nothing here{data.kind ? ` of type ${data.kind}` : ''}{data.tags.length ? ` tagged ${data.tags.join(' and ')}` : ''}.
+		</p>
 	{/if}
 
 	{#if data.view === 'list'}
@@ -199,6 +228,13 @@
 	.filters a { color: var(--muted); text-decoration: none; }
 	.filters a.active { color: var(--text); font-weight: 600; }
 
+	.tag-filter { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; font-size: 0.85rem; }
+	.tag-filter .tag {
+		padding: 0.1rem 0.55rem; border-radius: 999px; text-decoration: none; color: var(--text);
+		background: color-mix(in srgb, var(--accent) 14%, transparent);
+	}
+	.tag-filter .tag span { color: var(--muted); }
+	.tag-filter select { width: auto; max-width: 16rem; padding: 0.2rem 0.4rem; font-size: 0.85rem; }
 	.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 1rem; }
 	.title { overflow-wrap: anywhere; }
 

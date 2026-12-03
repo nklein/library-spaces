@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { db, getMeta, setMeta } from './db';
+import { db, getMeta, setItemTags, setMeta } from './db';
 import { decodeText, detectKind, frontMatterFields, PREVIEW_CHARS, sha256, type Range } from './ingest';
 import { locateFileSync } from './paths';
 
@@ -151,10 +151,10 @@ export function updateTextKinds() {
 /**
  * Markdown front matter now names items (`title`), gives them a cover, and shapes their excerpt.
  * Files indexed before that aren't re-indexed while unchanged, so apply it to them once (again
- * for v2: covers may now be URLs; v3: links are left out of excerpts).
+ * for v2: covers may now be URLs; v3: links are left out of excerpts; v4: tags).
  */
 export function applyFrontMatter() {
-	if (getMeta('frontmatter_v3')) return;
+	if (getMeta('frontmatter_v4')) return;
 	const rows = db
 		.prepare(`SELECT id, file_path FROM items WHERE kind = 'markdown' AND file_path IS NOT NULL AND removed_at IS NULL`)
 		.all() as { id: number; file_path: string }[];
@@ -167,8 +167,9 @@ export function applyFrontMatter() {
 		if (!text.startsWith('---') && !text.startsWith('\uFEFF---')) continue;
 		const f = frontMatterFields(text, r.file_path.split('/').at(-1)!);
 		set.run(f.title, f.cover, f.preview ?? null, r.id);
+		setItemTags(r.id, f.fileTags, true);
 		n++;
 	}
-	setMeta('frontmatter_v3', '1');
+	setMeta('frontmatter_v4', '1');
 	if (n) console.log(`[migrate] front matter applied to ${n} Markdown item${n === 1 ? '' : 's'}`);
 }

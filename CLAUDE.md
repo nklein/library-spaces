@@ -30,7 +30,7 @@ file is for working on the code.
     `data/files`.
 - `src/lib/components/SpaceView.svelte` — the canvas: tools, selection, arrows, the space dial
   and the blended transitions between spaces. Large; read the section comments.
-- `src/lib/browse.ts`, `arrows.ts`, `types.ts` — shared by server and browser.
+- `src/lib/browse.ts`, `arrows.ts`, `tags.ts`, `types.ts` — shared by server and browser.
 - `src/routes/` — `/` (Spaces/Grid/List/By type), `item/[id]`, `search` (+ `search/ask`
   NDJSON stream), `add`, `rules`, `spaces/[id]` (POST ops), `files/[id]` (serves files).
 

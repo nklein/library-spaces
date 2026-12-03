@@ -1,7 +1,8 @@
 <script lang="ts">
-	import { applyAction, enhance, type SubmitFunction } from '$app/forms';
-	import { afterNavigate } from '$app/navigation';
+	import { applyAction, deserialize, enhance, type SubmitFunction } from '$app/forms';
+	import { afterNavigate, invalidateAll } from '$app/navigation';
 	import { coverSrc, folderOf } from '#lib/browse.ts';
+	import TagInput from '#lib/components/TagInput.svelte';
 	import type { PageProps } from './$types';
 
 	let { data, form }: PageProps = $props();
@@ -25,6 +26,29 @@
 	let nameDraft = $derived(item.title);
 	/** Fetching a link again takes a few seconds. */
 	let refetching = $state(false);
+
+	/** Front matter fields for the table; its tags are shown with the item's other tags. */
+	const front = $derived((data.rendered.front ?? []).filter((f) => f.key !== 'tags'));
+	/** Tags from the file's front matter can only be changed in the file; the others here. */
+	const fileTags = $derived(data.tags.filter((t) => t.fromFile).map((t) => t.tag));
+	let ownTags = $derived(data.tags.filter((t) => !t.fromFile).map((t) => t.tag));
+	let tagError = $state('');
+	async function saveTags(next: string[]) {
+		ownTags = next;
+		const body = new FormData();
+		for (const t of next) body.append('tag', t);
+		const res = await fetch('?/tags', { method: 'POST', body, headers: { 'x-sveltekit-action': 'true' } });
+		const result = deserialize(await res.text());
+		tagError = result.type === 'failure' ? String(result.data?.error ?? 'Couldn’t save the tags.') : result.type === 'error' ? 'Couldn’t save the tags.' : '';
+		await invalidateAll();
+	}
+	/** A tag links to the Grid of the item's folder, showing what has it there and below. */
+	function tagHref(tag: string) {
+		const p = new URLSearchParams({ view: 'grid' });
+		if (folderOf(item)) p.set('dir', folderOf(item));
+		p.set('tag', tag);
+		return `/?${p}`;
+	}
 
 	/** Whether this page was reached from another page of the app (so Back returns there). */
 	let cameFromApp = $state(false);
@@ -85,6 +109,19 @@
 			{#if item.unindexed}Added {item.created_at}{:else}Indexed {item.indexed_at ?? item.created_at}{/if}
 			{#if item.sha256}· <span title="SHA-256 of the indexed bytes: {item.sha256}">sha256 {item.sha256.slice(0, 12)}…</span>{/if}
 		</p>
+		<div class="tag-row small">
+			<label for="item-tag-input" class="muted">Tags</label>
+			<TagInput
+				id="item-tag-input"
+				tags={ownTags}
+				fixed={fileTags}
+				fixedTitle="From the file's front matter: change it there"
+				suggestions={data.tagSuggestions}
+				ontags={saveTags}
+				href={tagHref}
+			/>
+		</div>
+		{#if tagError}<p class="error small">{tagError}</p>{/if}
 		{#if data.fileStatus === 'changed'}
 			<form method="POST" action="?/reindex" class="notice small" use:enhance>
 				The file has changed since it was indexed.
@@ -208,15 +245,15 @@
 {:else if item.kind === 'code'}
 	{@html data.rendered.html}
 {:else if item.kind === 'markdown'}
-	{#if item.cover || data.rendered.front?.length}
+	{#if item.cover || front.length}
 		<!-- Front matter. The page is /item/<id>/, so the cover's relative path resolves beside the file. -->
 		<section class="front card">
 			{#if item.cover}
 				<img class="cover" src={coverSrc(item, false)} alt="Cover of {item.title}" referrerpolicy="no-referrer" />
 			{/if}
-			{#if data.rendered.front?.length}
+			{#if front.length}
 				<dl>
-					{#each data.rendered.front as f (f.key)}
+					{#each front as f (f.key)}
 						<dt>{f.key}</dt>
 						<dd>{#if /^https?:\/\/\S+$/.test(f.value)}<a href={f.value} target="_blank" rel="noopener noreferrer">{f.value}</a>{:else}{f.value}{/if}</dd>
 					{/each}
@@ -253,6 +290,8 @@
 	.head { display: flex; justify-content: space-between; gap: 1rem; align-items: flex-start; margin-bottom: 1rem; }
 	.head > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 	.crumbs { display: flex; gap: 0.4rem; flex-wrap: wrap; margin-bottom: 0.5rem; }
+	.tag-row { display: flex; gap: 0.6rem; align-items: center; margin: 0.5rem 0; max-width: 48rem; }
+	.tag-row > :global(.tags) { flex: 1; }
 	.move { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; margin: 0.5rem 0; }
 	.move input { width: auto; flex: 0 1 18rem; padding: 0.3rem 0.5rem; }
 	.move button { padding: 0.3rem 0.7rem; }

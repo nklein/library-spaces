@@ -1,6 +1,8 @@
 import { error, fail, redirect } from '@sveltejs/kit';
 import { allFolders, cleanFolder, folderOf, folderPathOf } from '#lib/browse.ts';
-import { db, getItem, listShownItems, setItemFolder, softRemoveItem } from '#lib/server/db.ts';
+import { allItemTags, db, getItem, itemTags, listShownItems, setItemFolder, setItemTags, softRemoveItem } from '#lib/server/db.ts';
+import { listSpaces } from '#lib/server/spaces.ts';
+import { cleanTags } from '#lib/tags.ts';
 import { indexFile, ingestLink, readItemFile } from '#lib/server/ingest.ts';
 import { locateFile } from '#lib/server/paths.ts';
 import { highlight, renderItem } from '#lib/server/render.ts';
@@ -74,11 +76,26 @@ export const load: PageServerLoad = async ({ params, url }) => {
 		fileStatus: file?.status ?? null,
 		file,
 		movable,
-		folders: movable ? allFolders(listShownItems()) : []
+		folders: movable ? allFolders(listShownItems()) : [],
+		tags: itemTags(item.id),
+		// Offered while typing a tag: those on other items and on spaces.
+		tagSuggestions: [...new Set([...allItemTags(), ...listSpaces().flatMap((s) => s.tags)])].sort((a, b) =>
+			a.localeCompare(b, undefined, { sensitivity: 'base' })
+		)
 	};
 };
 
 export const actions: Actions = {
+	/** The tags added by hand (those from the file's front matter stay as the file has them). */
+	tags: async ({ params, request }) => {
+		const item = getItem(Number(params.id));
+		if (!item) return fail(404, { error: 'Not found.' });
+		try {
+			setItemTags(item.id, cleanTags((await request.formData()).getAll('tag')), false);
+		} catch (e) {
+			return fail(400, { error: e instanceof Error ? e.message : String(e) });
+		}
+	},
 	/** Show a link or note in another folder; blank puts it back in its default place. */
 	folder: async ({ params, request }) => {
 		const item = getItem(Number(params.id));

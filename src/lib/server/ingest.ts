@@ -4,10 +4,11 @@ import { Resvg } from '@resvg/resvg-js';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { basename, dirname, extname } from 'node:path';
 import { promisify } from 'node:util';
-import { checkEmbedModel, db, ensureVectorTable, getItemByPath } from './db';
+import { checkEmbedModel, db, ensureVectorTable, getItemByPath, setItemTags } from './db';
 import { describeImage, embed } from './ollama';
 import { locateFile, paths, within } from './paths';
 import type { ItemKind } from '#lib/types.ts';
+import { cleanTags } from '#lib/tags.ts';
 import { coverPath, frontSnippet, frontText, parseFrontMatter } from './frontmatter';
 
 /** A problem with the file itself; retrying won't help, so it goes to data/failures. */
@@ -98,6 +99,8 @@ interface NewItem {
 	preview?: string;
 	/** An image for the item's card, relative to its file's folder (Markdown front matter). */
 	cover?: string | null;
+	/** Tags from the file (Markdown front matter): replace those it had, when given. */
+	fileTags?: string[];
 }
 
 /**
@@ -145,6 +148,7 @@ export async function addItem(item: NewItem, replaceId?: number): Promise<number
 				).run(...fields, item.tags ?? '').lastInsertRowid
 			);
 		}
+		if (item.fileTags) setItemTags(itemId, item.fileTags, true);
 		ranges.forEach((r, i) => {
 			const { lastInsertRowid: chunkId } = item.fromFile
 				? insertChunk.run(itemId, i, '', r.start, r.end, null)
@@ -241,6 +245,7 @@ export async function indexFile(relPath: string, absPath: string, replaceId?: nu
 			kind, title, content, fromFile: kind !== 'image' && kind !== 'pdf', paged: kind === 'pdf',
 			mime: ext === '.svg' ? SVG_MIME : kind === 'pdf' ? PDF_MIME : IMAGE_MIME[ext], filePath: relPath,
 			sha256: hash,
+			fileTags: [],
 			...(kind === 'markdown' ? frontMatterFields(content, title) : {})
 		},
 		existing?.id ?? replaceId
@@ -252,13 +257,19 @@ export async function indexFile(relPath: string, absPath: string, replaceId?: nu
  * What a Markdown file's front matter says about its item: `title` names it, `cover` is an image
  * for its card, and without a cover the card's excerpt starts with the other fields.
  */
-export function frontMatterFields(content: string, fileName: string): { title: string; cover: string | null; preview?: string } {
+export function frontMatterFields(
+	content: string,
+	fileName: string
+): { title: string; cover: string | null; preview?: string; fileTags: string[] } {
 	const fm = parseFrontMatter(content);
-	if (!fm) return { title: fileName, cover: null };
+	if (!fm) return { title: fileName, cover: null, fileTags: [] };
+	const tags = fm.data.tags ?? [];
 	return {
 		title: frontText(fm.data.title).trim() || fileName,
 		cover: coverPath(fm.data.cover),
-		preview: frontSnippet(fm, PREVIEW_CHARS)
+		preview: frontSnippet(fm, PREVIEW_CHARS),
+		// `tags: [a, b]`, a `- a` list, or `tags: a, b`.
+		fileTags: cleanTags(Array.isArray(tags) ? tags : tags.split(','))
 	};
 }
 
