@@ -17,18 +17,28 @@ Open http://localhost:5180.
 
 ## How it works
 
-- **Inbox** (`data/inbox/`): drop files, folders, or symlinks to either. The app watches it (the
-  watcher starts when the server answers its first request, so open the app once after starting).
-  - Each file is indexed, then **moved** (never copied) to the same relative path under
-    `data/files/`: `data/inbox/foo/bar.md` becomes `data/files/foo/bar.md`. Symlinks move as
-    symlinks; relative links keep working because `inbox/`, `files/` and `failures/` sit side by side.
-  - A symlink to a folder is indexed through the link, then moved as a single link.
-  - Files that can't be read (binary, not UTF-8, empty, broken links) move to `data/failures/` with a
-    `<name>.error` note. Temporary errors (e.g. Ollama not running) are retried every 30 s, and
-    become failures after 3 attempts. What is indexed is decided by the rules below; `.DS_Store` files in the inbox are deleted.
-  - Each item records the SHA-256 of the bytes that were indexed. Files may change afterwards; the
-    item page says when, with a Re-index button. Dropping a file at a path that already exists in
-    `data/files/` replaces it and re-indexes the same item (skipped if the hash is unchanged).
+- **Files** (`data/files/`): put files, folders, or symlinks to either anywhere in it. The app
+  watches it (the watcher starts when the server answers its first request, so open the app once
+  after starting).
+  - New and changed files are indexed once they've stopped changing for 2 seconds. Each item
+    records the SHA-256 of the bytes indexed, and the file's size and modification time: a file
+    whose size and time still match is skipped without being read, and one whose hash matches is
+    not re-indexed.
+  - A file moved or renamed within `data/files/` (or a folder of them) keeps its item, and so its
+    places on spaces: a new file with the same hash as an item whose file has gone missing is that
+    file. Files that disappear aren't removed from the index; their items are hidden until the
+    files come back or turn up elsewhere.
+  - Symlinked folders aren't watched inside (they may be busy repositories). `touch -h
+    data/files/<link>` has one checked: new and changed files in it are indexed. At startup, the
+    app catches up with everything in `data/files/`, but looks inside a linked folder only if its
+    link was touched (or added) since it was last looked inside.
+  - Symlinks that point into the app's data folder are never followed.
+  - Files that can't be read (binary, not UTF-8, empty, broken links) stay where they are, with a
+    `<path>.error` note in `data/failures/`; they're tried again when they change. Temporary errors
+    (e.g. Ollama not running) are retried every 30 s, up to 3 attempts.
+  - `data/inbox/` is retired: anything left in it moves to the same place in `data/files/` at
+    startup. Files that failed back when failures were moved to `data/failures/` are still there;
+    move them back into `data/files/` to try them again.
 - **Rules** (`/rules`, or edit `data/index-rules.txt` directly): decide what gets indexed. One rule
   per line, `include|exclude name|regex <pattern>`:
   - `name` matches a file or folder name exactly, at any depth (`exclude name node_modules`).
@@ -39,7 +49,7 @@ Open http://localhost:5180.
     (`~` and `.bak`). The app's own data folder is never indexed, and symlinks that point into it
     are never followed (they move to `data/files` unindexed).
   - When the rules change, newly excluded items are removed from the index and newly included files
-    in `data/files` are indexed. Excluded inbox entries still move to `data/files`, unindexed.
+    in `data/files` are indexed.
   - The page can check rules before saving: errors by line, what would be removed, and why a given
     path is included or excluded. "Remove from library" adds an exact-path exclude rule and
     takes the item out of the index, but keeps it (with its places on spaces, arrows and folder);
@@ -48,7 +58,8 @@ Open http://localhost:5180.
     removed item for good (with its places on spaces) along with its file and rule. Files in
     symlinked folders are never deleted; for them the button is Forget, which drops the item but
     keeps the rule, with a "Forgotten" comment, so the file stays excluded but leaves the list.
-- **Add** (`/add`): shows inbox activity. Uploads go through `data/inbox/` with the same rules.
+- **Add** (`/add`): shows indexing activity. Uploads are saved in `data/files/` and indexed like
+  anything put there by hand.
   Pasted text is saved as a file in `data/files/notes/` and indexed like any other file. Links are
   fetched and indexed directly (downloaded images go to `data/files/downloads/`). A link can be
   given a name instead of its page's title, and renamed later on its page. A page that can't be
@@ -97,7 +108,7 @@ Open http://localhost:5180.
   newline-delimited JSON). Stop cancels the request in Ollama, and a new question cancels any
   unfinished one, since Ollama answers one request at a time.
 
-Key files: `src/lib/server/{inbox,rules,ingest,search,render,db,migrate,ollama,paths}.ts`, settings in `src/env.ts`.
+Key files: `src/lib/server/{sync,folders,rules,ingest,search,render,db,migrate,ollama,paths}.ts`, settings in `src/env.ts`.
 
 ## Configuration
 

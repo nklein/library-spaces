@@ -33,7 +33,7 @@
 
 <h1>Index rules</h1>
 <p class="muted">
-	Decide what gets indexed from <code>data/inbox</code> and <code>data/files</code>. Saved to
+	Decide what gets indexed from <code>data/files</code>. Saved to
 	<code>{data.rules.file}</code>, which you can also edit directly; changes there are picked up
 	within a second. When the rules change, newly excluded items are removed from the index and newly
 	included files in <code>data/files</code> are indexed. Excluded files are never moved or deleted.

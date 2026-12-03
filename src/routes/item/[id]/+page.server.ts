@@ -13,15 +13,14 @@ export const load: PageServerLoad = async ({ params }) => {
 	if (!item) error(404, 'Not found');
 	// A folder item (a folder card on a space) opens the folder.
 	if (item.kind === 'folder') redirect(303, `/?view=grid&dir=${encodeURIComponent(folderPathOf(item))}`);
-	let file: { status: FileStatus; location: string; inInbox: boolean } | null = null;
+	let file: { status: FileStatus; location: string } | null = null;
 	let svgSource: string | null = null;
 	if (item.file_path) {
 		const found = await locateFile(item.file_path);
 		const read = found ? await readItemFile(item.file_path, item.sha256) : null;
 		file = {
 			status: read ? (read.current ? 'current' : 'changed') : 'missing',
-			location: found?.display ?? `data/files/${item.file_path}`,
-			inInbox: !!found?.inInbox
+			location: found?.display ?? `data/files/${item.file_path}`
 		};
 		// Text files are shown as they are now; images keep their indexed description, PDFs their
 		// extracted text.

@@ -3,7 +3,7 @@ import { extname } from 'node:path';
 import { allFolders, cleanFolder } from '#lib/browse.ts';
 import { listShownItems, setItemFolder } from '#lib/server/db.ts';
 import { ingestLink } from '#lib/server/ingest.ts';
-import { inboxStatus, ingestNote, ingestUpload, type InboxEvent } from '#lib/server/inbox.ts';
+import { saveNote, saveUpload, syncStatus, type SyncEvent } from '#lib/server/sync.ts';
 import type { Actions, PageServerLoad } from './$types';
 
 function message(e: unknown) {
@@ -11,7 +11,7 @@ function message(e: unknown) {
 }
 
 export const load: PageServerLoad = ({ url }) => ({
-	inbox: inboxStatus(),
+	files: syncStatus(),
 	/** Folders to suggest for links and notes. */
 	folders: allFolders(listShownItems()),
 	/** Arriving from a folder's "+ Link here" / "+ Note here" fills in that folder. */
@@ -24,21 +24,21 @@ function folderField(form: FormData): string | null {
 }
 
 export const actions: Actions = {
-	/** Uploads go through data/inbox, so they follow exactly the same rules as dropped files. */
+	/** Uploads are saved in data/files and indexed like anything put there by hand. */
 	files: async ({ request }) => {
 		const form = await request.formData();
 		const files = form.getAll('files').filter((f): f is File => f instanceof File && f.size > 0);
 		if (!files.length) return fail(400, { form: 'files', error: 'Choose at least one file.' });
 
-		const results: InboxEvent[] = [];
+		const results: SyncEvent[] = [];
 		for (const f of files) {
 			try {
-				results.push(await ingestUpload(f));
+				results.push(await saveUpload(f));
 			} catch (e) {
 				results.push({ path: f.name, status: 'failed', message: message(e), at: new Date().toISOString() });
 			}
 		}
-		const ok = results.filter((r) => r.status === 'ingested' || r.status === 'unchanged');
+		const ok = results.filter((r) => r.status === 'ingested' || r.status === 'unchanged' || r.status === 'moved');
 		if (ok.length === results.length) redirect(303, ok.length === 1 ? `/item/${ok[0].itemId}` : '/');
 		return { form: 'files', results };
 	},
@@ -70,9 +70,9 @@ export const actions: Actions = {
 				return fail(400, { form: 'text', error: 'Give code a file name with its extension, e.g. snippet.py.' });
 			name += ['.txt', '.md', '.tex'].includes(type) ? type : '.txt';
 		}
-		let result: InboxEvent;
+		let result: SyncEvent;
 		try {
-			result = await ingestNote(name, content);
+			result = await saveNote(name, content);
 		} catch (e) {
 			return fail(500, { form: 'text', error: message(e) });
 		}

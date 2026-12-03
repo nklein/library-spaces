@@ -35,6 +35,9 @@ export interface Item {
 	 * Unauthorized". It has a card but no text in the index.
 	 */
 	unindexed?: string | null;
+	/** The file's size and modification time (ms) when last indexed or checked. */
+	file_size?: number | null;
+	file_mtime?: number | null;
 }
 
 /** Whether a file-backed item's file still matches what was indexed. */

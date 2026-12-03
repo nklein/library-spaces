@@ -5,7 +5,7 @@ import { config } from './config';
 
 /**
  * Include/exclude rules for what gets indexed, kept in data/index-rules.txt (editable on disk or
- * on the /rules page). Paths are relative to data/files (the same as relative to data/inbox).
+ * on the /rules page). Paths are relative to data/files.
  */
 
 export interface Rule {
@@ -24,7 +24,7 @@ export interface RuleError {
 mkdirSync(config.dataDir, { recursive: true });
 export const RULES_FILE = join(config.dataDir, 'index-rules.txt');
 
-export const DEFAULT_RULES = `# What gets indexed from data/inbox and data/files.
+export const DEFAULT_RULES = `# What gets indexed from data/files.
 #
 # One rule per line:   include|exclude   name|regex   <pattern>
 #   name   exact match on a file or folder name, at any depth (e.g. node_modules)

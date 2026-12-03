@@ -6,16 +6,11 @@ import { config } from './config';
 const root = resolve(config.dataDir);
 
 /**
- * data/inbox     drop files, directories, or symlinks to either here
- * data/files     entries move here once ingested, keeping their relative paths
- * data/failures  entries that could not be ingested, each with a `<name>.error` note
+ * data/files     the library's files: put files, folders, or symlinks to either here
+ * data/failures  a `<path>.error` note for each file that couldn't be indexed
  * data/thumbs    small copies of large images for cards, made on demand
- *
- * inbox/x, files/x and failures/x sit at the same depth, so moving a relative symlink between
- * them keeps it pointing at the same target.
  */
 export const paths = {
-	inbox: join(root, 'inbox'),
 	files: join(root, 'files'),
 	failures: join(root, 'failures'),
 	/** Thumbnails of large images, made on demand; safe to delete. */
@@ -34,28 +29,16 @@ export function within(base: string, rel: string): string {
 	return abs;
 }
 
-/**
- * Where an item's file is now: normally data/files, but files under a symlinked folder stay
- * reachable only through data/inbox until the whole folder has been ingested and the link moves.
- */
-export async function locateFile(
-	rel: string
-): Promise<{ abs: string; display: string; inInbox: boolean } | null> {
-	for (const [dir, base] of [['files', paths.files], ['inbox', paths.inbox]] as const) {
-		const abs = within(base, rel);
-		if ((await stat(abs).catch(() => null))?.isFile())
-			return { abs, display: `data/${dir}/${rel}`, inInbox: dir === 'inbox' };
-	}
-	return null;
+/** Where an item's file is, if it's there: `rel` under data/files. */
+export async function locateFile(rel: string): Promise<{ abs: string; display: string } | null> {
+	const abs = within(paths.files, rel);
+	return (await stat(abs).catch(() => null))?.isFile() ? { abs, display: `data/files/${rel}` } : null;
 }
 
-/** Synchronous `locateFile`, for the startup migration. */
+/** Synchronous `locateFile`, for the startup migration and listing shown items. */
 export function locateFileSync(rel: string): string | null {
-	for (const base of [paths.files, paths.inbox]) {
-		const abs = within(base, rel);
-		if (statSync(abs, { throwIfNoEntry: false })?.isFile()) return abs;
-	}
-	return null;
+	const abs = within(paths.files, rel);
+	return statSync(abs, { throwIfNoEntry: false })?.isFile() ? abs : null;
 }
 
 /**

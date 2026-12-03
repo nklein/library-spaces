@@ -17,15 +17,16 @@
 			};
 		};
 
-	// Keep the inbox status fresh while this page is open.
+	// Keep the indexing status fresh while this page is open.
 	$effect(() => {
 		const id = setInterval(() => invalidateAll(), 3000);
 		return () => clearInterval(id);
 	});
 
 	const statusLabel: Record<string, string> = {
-		ingested: 'Ingested',
+		ingested: 'Indexed',
 		unchanged: 'Unchanged',
+		moved: 'Moved',
 		failed: 'Failed',
 		retrying: 'Will retry',
 		excluded: 'Excluded',
@@ -35,28 +36,30 @@
 
 <h1>Add to library</h1>
 
-<section class="card inbox">
-	<h2>Inbox</h2>
+<section class="card files">
+	<h2>Files</h2>
 	<p class="muted small">
-		Drop files, folders, or symlinks to either into <code>{data.inbox.dir}</code>. They're indexed and
-		moved to <code>data/files/</code> with the same folder structure; anything that can't be read goes
-		to <code>data/failures/</code> with a <code>.error</code> note.
+		Put files, folders, or symlinks to either anywhere in <code>{data.files.dir}</code>. They're indexed
+		as they appear and again when they change; a file moved or renamed there keeps its item (and
+		its places on spaces). Linked folders aren't watched inside: <code>touch -h</code> the link to
+		have one checked. Files that can't be read get a <code>.error</code> note in
+		<code>data/failures/</code>.
 	</p>
 	<p class="small">
-		{#if data.inbox.current}
-			Working on <strong>{data.inbox.current}</strong>.
-		{:else if data.inbox.waiting.length}
-			{data.inbox.waiting.length} waiting.
+		{#if data.files.current}
+			Working on <strong>{data.files.current}</strong>.
+		{:else if data.files.waiting}
+			{data.files.waiting} waiting.
 		{:else}
-			Inbox is empty.
+			Nothing waiting.
 		{/if}
-		{#if data.inbox.retrying.length}
-			<span class="muted">Retrying: {data.inbox.retrying.join(', ')}</span>
+		{#if data.files.retrying.length}
+			<span class="muted">Retrying: {data.files.retrying.join(', ')}</span>
 		{/if}
 	</p>
-	{#if data.inbox.recent.length}
+	{#if data.files.recent.length}
 		<ul class="events">
-			{#each data.inbox.recent as e, i (i)}
+			{#each data.files.recent as e, i (i)}
 				<li>
 					<span class="kind status-{e.status}">{statusLabel[e.status]}</span>
 					{#if e.itemId}<a href="/item/{e.itemId}">{e.path}</a>{:else}<span>{e.path}</span>{/if}
@@ -74,7 +77,7 @@
 <div class="forms">
 	<form class="card" method="POST" action="?/files" enctype="multipart/form-data" use:enhance={track('files')}>
 		<h2>Upload files</h2>
-		<p class="muted small">Same as dropping them into the inbox: they end up in <code>data/files/</code>.</p>
+		<p class="muted small">Saved in <code>data/files/</code> and indexed, like files put there by hand.</p>
 		<input type="file" name="files" multiple required />
 		<button disabled={!!busy}>{busy === 'files' ? 'Indexing…' : 'Upload'}</button>
 		{#if form?.form === 'files' && 'error' in form && form.error}<pre class="error">{form.error}</pre>{/if}
@@ -128,7 +131,7 @@
 </div>
 
 <style>
-	.inbox { margin-bottom: 1rem; }
+	.files { margin-bottom: 1rem; }
 	.forms { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 1rem; }
 	.wide { grid-column: 1 / -1; }
 	form { display: flex; flex-direction: column; gap: 0.6rem; align-items: stretch; }

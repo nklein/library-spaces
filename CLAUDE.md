@@ -17,15 +17,17 @@ file is for working on the code.
 - `src/lib/server/`
   - `db.ts` — schema and migrations (additive `ALTER TABLE`s run at import), item/meta helpers.
   - `ingest.ts` — chunking, embedding, `indexFile`, links, SVG rendering/description.
-  - `inbox.ts` — watches `data/inbox`, moves entries to `data/files`, applies index rules,
+  - `sync.ts` — watches `data/files` (not inside symlinked folders), indexes new and changed
+    files, follows moved files by hash, catches up at startup, applies index rules,
     reconciles on rule changes, restores removed items. All indexing goes through its `serialize`
     queue (one thing at a time: Ollama handles one request per model).
   - `rules.ts` — `data/index-rules.txt` parsing, watching, saving.
+  - `folders.ts` — folder items (empty folders, folder cards), removing/restoring whole folders.
   - `search.ts` — hybrid retrieval (keyword lines via FTS5 + embeddings) and streamed answers.
   - `spaces.ts` — spaces, cards, arrows; `applySpaceOp` handles the canvas's saves.
   - `migrate.ts` — one-off data migrations run at startup from `hooks.server.ts`.
   - `paths.ts` — `data/` paths; `within()` guards against escaping them; `locateFile` checks
-    `data/files` then `data/inbox`.
+    `data/files`.
 - `src/lib/components/SpaceView.svelte` — the canvas: tools, selection, arrows, the space dial
   and the blended transitions between spaces. Large; read the section comments.
 - `src/lib/browse.ts`, `arrows.ts`, `types.ts` — shared by server and browser.
@@ -46,7 +48,7 @@ file is for working on the code.
 
 ## Data and storage
 
-- `data/` is gitignored and is the user's library: `library.db`, `files/`, `inbox/`,
+- `data/` is gitignored and is the user's library: `library.db`, `files/`,
   `failures/`, `index-rules.txt`. Never modify it while testing; work on a copy.
 - Folders under `data/files` may be symlinks into other repositories. Never write into them.
 - Text files are stored as pointers: chunks are character ranges into the files, and the
@@ -58,8 +60,8 @@ file is for working on the code.
 
 ## Gotchas
 
-- Edits to `inbox.ts`, `hooks.server.ts` or migration code need a dev-server **restart**: the
-  inbox watcher and rule-change hook are registered once per process, so HMR leaves the old
+- Edits to `sync.ts`, `hooks.server.ts` or migration code need a dev-server **restart**: the
+  files watcher and rule-change hook are registered once per process, so HMR leaves the old
   code running. Say so when a change needs it.
 - Vite refuses a second dev server for the same project; use `--bypass-lock` for a test server.
 - Grabbing on the canvas captures the pointer, so per-element click/dblclick handlers don't fire

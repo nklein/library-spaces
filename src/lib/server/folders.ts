@@ -3,7 +3,7 @@ import { dirname, isAbsolute, relative } from 'node:path';
 import { cleanFolder, folderOf, folderPathOf, inside } from '#lib/browse.ts';
 import type { Item } from '#lib/types.ts';
 import { db, deleteItem, getItem, softRemoveItem } from './db';
-import { restoreRemoved } from './inbox';
+import { restoreRemoved } from './sync';
 import { ownedFile, paths, within } from './paths';
 import {
 	excludeExactPath,

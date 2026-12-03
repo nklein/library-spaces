@@ -12,8 +12,8 @@ import { locateFileSync } from './paths';
  * stored text until they're re-indexed. Runs at startup and is cheap once nothing is left.
  */
 /**
- * SVGs used to be indexed as text; they're images now. Clearing their hash makes the inbox
- * re-index them at startup (see reindexUnhashed).
+ * SVGs used to be indexed as text; they're images now. Clearing their hash has them
+ * re-indexed at startup (see reindexUnhashed in sync.ts).
  */
 export function markSvgsForReindex() {
 	const n = db

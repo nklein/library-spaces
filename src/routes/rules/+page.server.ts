@@ -2,7 +2,7 @@ import { fail } from '@sveltejs/kit';
 import { unlink } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { db, deleteItem, getItem, getItemByPath, listRemovedItems } from '#lib/server/db.ts';
-import { inboxStatus, reconcileNow, restoreRemoved } from '#lib/server/inbox.ts';
+import { reconcileNow, restoreRemoved, syncStatus } from '#lib/server/sync.ts';
 import {
 	explain,
 	forgetRemovedPath,
@@ -69,7 +69,7 @@ async function removedList() {
 
 export const load: PageServerLoad = async () => ({
 	rules: rulesStatus(),
-	reconcile: inboxStatus().reconcile,
+	reconcile: syncStatus().reconcile,
 	removed: await removedList()
 });
 

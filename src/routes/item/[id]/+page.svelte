@@ -81,8 +81,7 @@
 			<a href={item.source} target="_blank" rel="noopener noreferrer">{item.source}</a>
 		{/if}
 		<p class="muted small">
-			{#if data.file}<code>{data.file.location}</code>{#if data.file.inInbox}
-					(still in the inbox; it moves to <code>data/files</code> when its folder is done){/if} · {/if}
+			{#if data.file}<code>{data.file.location}</code> · {/if}
 			{#if item.unindexed}Added {item.created_at}{:else}Indexed {item.indexed_at ?? item.created_at}{/if}
 			{#if item.sha256}· <span title="SHA-256 of the indexed bytes: {item.sha256}">sha256 {item.sha256.slice(0, 12)}…</span>{/if}
 		</p>
