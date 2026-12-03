@@ -22,7 +22,10 @@ export interface FrontMatter {
 
 const unquote = (s: string) => {
 	s = s.trim();
-	if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) return s.slice(1, -1);
+	// YAML: double quotes take backslash escapes; in single quotes, '' is a quote.
+	if (s.length > 1 && s.startsWith('"') && s.endsWith('"'))
+		return s.slice(1, -1).replace(/\\(.)/g, (_m, c) => ({ n: '\n', t: '\t' })[c as 'n' | 't'] ?? c);
+	if (s.length > 1 && s.startsWith("'") && s.endsWith("'")) return s.slice(1, -1).replace(/''/g, "'");
 	return s;
 };
 
@@ -94,11 +97,12 @@ export function coverPath(v: FrontValue | undefined): string | null {
 
 /**
  * What a Markdown file's card shows when it has no cover: its front matter as "key: value" lines
- * (title and cover are shown otherwise), then the start of its body.
+ * (title and cover are shown otherwise; links are left for the item page), then the start of its
+ * body.
  */
 export function frontSnippet(fm: FrontMatter, chars: number): string {
 	const lines = Object.entries(fm.data)
-		.filter(([k, v]) => k !== 'title' && k !== 'cover' && frontText(v))
+		.filter(([k, v]) => k !== 'title' && k !== 'cover' && frontText(v) && !/^https?:\/\//i.test(frontText(v)))
 		.map(([k, v]) => `${k}: ${frontText(v)}`);
 	return [...lines, ...(lines.length ? [''] : []), fm.body.trimStart()].join('\n').slice(0, chars);
 }

@@ -216,7 +216,10 @@
 			{/if}
 			{#if data.rendered.front?.length}
 				<dl>
-					{#each data.rendered.front as f (f.key)}<dt>{f.key}</dt><dd>{f.value}</dd>{/each}
+					{#each data.rendered.front as f (f.key)}
+						<dt>{f.key}</dt>
+						<dd>{#if /^https?:\/\/\S+$/.test(f.value)}<a href={f.value} target="_blank" rel="noopener noreferrer">{f.value}</a>{:else}{f.value}{/if}</dd>
+					{/each}
 				</dl>
 			{/if}
 		</section>

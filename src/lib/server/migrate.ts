@@ -151,10 +151,10 @@ export function updateTextKinds() {
 /**
  * Markdown front matter now names items (`title`), gives them a cover, and shapes their excerpt.
  * Files indexed before that aren't re-indexed while unchanged, so apply it to them once (again
- * for v2: covers may now be URLs).
+ * for v2: covers may now be URLs; v3: links are left out of excerpts).
  */
 export function applyFrontMatter() {
-	if (getMeta('frontmatter_v2')) return;
+	if (getMeta('frontmatter_v3')) return;
 	const rows = db
 		.prepare(`SELECT id, file_path FROM items WHERE kind = 'markdown' AND file_path IS NOT NULL AND removed_at IS NULL`)
 		.all() as { id: number; file_path: string }[];
@@ -169,6 +169,6 @@ export function applyFrontMatter() {
 		set.run(f.title, f.cover, f.preview ?? null, r.id);
 		n++;
 	}
-	setMeta('frontmatter_v2', '1');
+	setMeta('frontmatter_v3', '1');
 	if (n) console.log(`[migrate] front matter applied to ${n} Markdown item${n === 1 ? '' : 's'}`);
 }

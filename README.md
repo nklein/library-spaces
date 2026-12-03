@@ -102,7 +102,7 @@ Open http://localhost:5180.
   Library cover (`https://covers.openlibrary.org/b/id/<cover id>-M.jpg?default=false`: lookups by
   cover ID aren't rate-limited, by ISBN they are, and `default=false` makes a missing cover fail so
   the card shows the excerpt instead). Without a cover, the card's excerpt starts
-  with the other fields, a line each. On the item page the fields are a table above the body.
+  with the other fields, a line each (except links). On the item page the fields are a table above the body.
   The front matter is indexed with the rest of the file, so its fields can be searched. Cover
   images are indexed as images like any others unless a rule excludes them (e.g.
   `exclude regex ^books/images/`); they're served either way.
@@ -124,6 +124,19 @@ Open http://localhost:5180.
   `CHAT_MODEL` and streams the answer, with citations, as it is written (`POST /search/ask`,
   newline-delimited JSON). Stop cancels the request in Ollama, and a new question cancels any
   unfinished one, since Ollama answers one request at a time.
+
+## Tools
+
+Command-line importers in `tools/` turn other services' exports into Markdown files with front
+matter; point them at a folder in `data/files/` and the library indexes what they write. They have
+no dependencies beyond Node.
+
+- `node tools/storygraph.mjs <StoryGraphExport.csv> <out-dir> [--limit N] [--no-covers]`: one file
+  per book (title, authors, ISBN, status, dates, rating, tags, review, links to StoryGraph and Open
+  Library, …), with an Open Library
+  cover linked by cover ID (looked up once per ISBN and cached in `<out-dir>/.covers.json`). Run it
+  again after a new export: books are matched by ISBN, files are rewritten only if they changed, and
+  nothing is deleted. Hand edits to its files are overwritten.
 
 Key files: `src/lib/server/{sync,folders,rules,ingest,search,render,db,migrate,ollama,paths}.ts`, settings in `src/env.ts`.
 
