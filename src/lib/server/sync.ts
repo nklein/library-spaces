@@ -1,31 +1,34 @@
 import { watch, type FSWatcher, type Stats } from 'node:fs';
 import { lstat, mkdir, readdir, readFile, readlink, realpath, rename, rm, rmdir, stat, writeFile } from 'node:fs/promises';
-import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import type { Item } from '#lib/types.ts';
+import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path';
+import type { Item, Tree } from '#lib/types.ts';
 import { config } from './config';
 import { db, deleteItem, getItem, getItemByPath, getMeta, setMeta } from './db';
-import { addItem, detectKind, indexFile, sha256, UnsupportedFileError } from './ingest';
-import { locateFile, ownedFile, paths, within } from './paths';
+import { addItem, detectKind, indexFetchedLink, indexFile, sha256, UnsupportedFileError } from './ingest';
+import { fetchUrl, htmlToText, linkFileName, linkFileText, pageIcon } from './links';
+import { inTree, locateFile, paths, shownPath, TREES, within } from './paths';
 import { excludesEntry, explain, onRulesChanged, rules, watchRules } from './rules';
 
 /**
- * Keeps the index in step with data/files: put files, folders, or symlinks to either anywhere
- * under it, and they're indexed.
+ * Keeps the index in step with data/managed and data/unmanaged: put files and folders in
+ * data/managed, symlinks to folders and files elsewhere in data/unmanaged, and they're indexed.
+ * A file's place is its tree and its path there; the rules apply to the path.
  *
- * - data/files is watched. A file that appears or changes is indexed once it has stopped
+ * - Both trees are watched. A file that appears or changes is indexed once it has stopped
  *   changing; one whose size and modification time match what was indexed is skipped, and one
  *   whose SHA-256 matches is only re-stamped, not re-indexed.
  * - A file that turns up with the same SHA-256 as an item whose file has gone missing is that
- *   file moved or renamed: the item follows it, keeping its places on spaces.
+ *   file moved or renamed (into the other tree, too): the item follows it, keeping its places on
+ *   spaces.
  * - Files that disappear aren't deleted from the index: their items are hidden until the files
  *   come back (or turn up elsewhere, as above).
  * - Symlinked folders aren't watched inside (they may be busy repositories). Touching the link
- *   itself (`touch -h data/files/<link>`) has it checked: new and changed files are indexed. At
- *   startup, only links touched or added since the last startup are looked inside.
+ *   itself (`touch -h data/unmanaged/<link>`) has it checked: new and changed files are indexed.
+ *   At startup, only links touched or added since the last startup are looked inside.
  * - Symlinks that point into the app's data folder are never followed.
  * - data/index-rules.txt decides what is indexed. When the rules change, the library is
  *   reconciled: items now excluded are removed from the index, files now included are indexed.
- * - Files that can't be indexed stay where they are, with a `<path>.error` note in
+ * - Files that can't be indexed stay where they are, with a `<tree>/<path>.error` note in
  *   data/failures; they're tried again once they change. Transient errors (e.g. Ollama not
  *   running) are retried a few times first.
  *
@@ -39,11 +42,19 @@ const RETRY_MS = 30_000;
 const MAX_ATTEMPTS = 3;
 /** When the first startup pass began (ms): links not touched since aren't looked inside. */
 const SYNCED_AT = 'files_synced_at';
-/** When a symlinked folder was last looked inside (ms), by its path under data/files. */
-const checkedKey = (rel: string) => `link_checked:${rel}`;
-const markChecked = (rel: string, at: number) => setMeta(checkedKey(rel), String(at));
+/** When a symlinked folder was last looked inside (ms), by its tree and path. */
+const checkedKey = (tree: Tree, rel: string) => `link_checked:${tree}:${rel}`;
+const markChecked = (tree: Tree, rel: string, at: number) => setMeta(checkedKey(tree, rel), String(at));
+
+/** A place as one string, `managed/notes/a.md`: for the queue and the list of what happened. */
+const keyOf = (tree: Tree, rel: string) => `${tree}/${rel}`;
+function fromKey(key: string): [Tree, string] {
+	const i = key.indexOf('/');
+	return [key.slice(0, i) as Tree, key.slice(i + 1)];
+}
 
 export interface SyncEvent {
+	/** Its tree and path: managed/notes/a.md. */
 	path: string;
 	status: 'ingested' | 'unchanged' | 'moved' | 'failed' | 'retrying' | 'excluded' | 'removed';
 	itemId?: number;
@@ -102,28 +113,30 @@ async function linksIntoData(abs: string): Promise<boolean> {
 	return [direct, final].some((p) => p && (inData(p, dataRoot) || inData(p, realDataRoot!)));
 }
 
-/** True if any folder or link along `rel` (a path under data/files) is a symlink into data. */
-async function reachedThroughDataLink(rel: string): Promise<boolean> {
+/** True if any folder or link along `rel` in its tree is a symlink into data. */
+async function reachedThroughDataLink(tree: Tree, rel: string): Promise<boolean> {
 	const parts = rel.split('/');
 	for (let i = 1; i <= parts.length; i++) {
-		if (await linksIntoData(join(paths.files, ...parts.slice(0, i)))) return true;
+		if (await linksIntoData(join(paths[tree], ...parts.slice(0, i)))) return true;
 	}
 	return false;
 }
 
 // ---- Failure notes ----
 
-async function writeFailureNote(rel: string, text: string) {
-	const note = within(paths.failures, `${rel}.error`);
+const noteFor = (tree: Tree, rel: string) => within(paths.failures, `${tree}/${rel}.error`);
+
+async function writeFailureNote(tree: Tree, rel: string, text: string) {
+	const note = noteFor(tree, rel);
 	await mkdir(dirname(note), { recursive: true });
 	await writeFile(note, `${new Date().toISOString()}\n${text}\n`);
 }
 
-const clearFailureNote = (rel: string) => rm(within(paths.failures, `${rel}.error`), { force: true });
+const clearFailureNote = (tree: Tree, rel: string) => rm(noteFor(tree, rel), { force: true });
 
 /** True if the file already failed and hasn't changed since (so retrying would fail again). */
-async function failedBefore(rel: string, abs: string): Promise<boolean> {
-	const note = await stat(within(paths.failures, `${rel}.error`)).catch(() => null);
+async function failedBefore(tree: Tree, rel: string, abs: string): Promise<boolean> {
+	const note = await stat(noteFor(tree, rel)).catch(() => null);
 	const file = await stat(abs).catch(() => null);
 	return !!note && !!file && file.mtimeMs <= note.mtimeMs;
 }
@@ -135,38 +148,39 @@ function stamp(itemId: number, st: Stats) {
 	db.prepare(`UPDATE items SET file_size = ?, file_mtime = ? WHERE id = ?`).run(st.size, st.mtimeMs, itemId);
 }
 
-/** Index one file. `rel` is its path under data/files; `abs` where it is (possibly through links). */
-async function ingestOne(rel: string, abs: string): Promise<'ok' | 'retry' | 'failed'> {
+/** Index one file: `rel` in `tree`, found at `abs` (possibly through links). */
+async function ingestOne(tree: Tree, rel: string, abs: string): Promise<'ok' | 'retry' | 'failed'> {
 	// The rules may have changed since this file was queued (e.g. while a big folder is indexing).
 	// Skipped quietly: a newly excluded folder can hold thousands of files.
 	if (!explain(rules(), rel).included) return 'ok';
-	state.current = rel;
+	const key = keyOf(tree, rel);
+	state.current = key;
 	try {
 		const st = await stat(abs); // before reading: a change made meanwhile is picked up next time
-		const r = await indexFile(rel, abs);
+		const r = await indexFile(tree, rel, abs);
 		stamp(r.itemId, st);
-		state.attempts.delete(rel);
-		await clearFailureNote(rel);
+		state.attempts.delete(key);
+		await clearFailureNote(tree, rel);
 		const after = explain(rules(), rel);
 		if (!after.included) {
 			// Excluded while it was being indexed.
 			deleteItem(r.itemId);
-			record({ path: rel, status: 'removed', message: `Excluded by rule on line ${after.rule?.line}` });
+			record({ path: key, status: 'removed', message: `Excluded by rule on line ${after.rule?.line}` });
 			return 'ok';
 		}
-		record({ path: rel, status: r.changed ? 'ingested' : 'unchanged', itemId: r.itemId });
+		record({ path: key, status: r.changed ? 'ingested' : 'unchanged', itemId: r.itemId });
 		return 'ok';
 	} catch (e) {
-		const attempt = (state.attempts.get(rel) ?? 0) + 1;
+		const attempt = (state.attempts.get(key) ?? 0) + 1;
 		if (!(e instanceof UnsupportedFileError) && attempt < MAX_ATTEMPTS) {
-			state.attempts.set(rel, attempt);
-			record({ path: rel, status: 'retrying', message: `${message(e)} (attempt ${attempt})` });
+			state.attempts.set(key, attempt);
+			record({ path: key, status: 'retrying', message: `${message(e)} (attempt ${attempt})` });
 			return 'retry';
 		}
-		state.attempts.delete(rel);
+		state.attempts.delete(key);
 		const text = attempt > 1 ? `Gave up after ${attempt} attempts: ${message(e)}` : message(e);
-		await writeFailureNote(rel, text);
-		record({ path: rel, status: 'failed', message: text });
+		await writeFailureNote(tree, rel, text);
+		record({ path: key, status: 'failed', message: text });
 		return 'failed';
 	} finally {
 		state.current = null;
@@ -177,7 +191,7 @@ async function ingestOne(rel: string, abs: string): Promise<'ok' | 'retry' | 'fa
  * A new file that is an existing item's file moved or renamed: same SHA-256 as an item whose
  * file is gone. The item follows it (same id, so its cards and arrows stay). True if adopted.
  */
-async function adoptMoved(rel: string, abs: string, st: Stats): Promise<boolean> {
+async function adoptMoved(tree: Tree, rel: string, abs: string, st: Stats): Promise<boolean> {
 	const hash = sha256(new Uint8Array(await readFile(abs)));
 	const candidates = (
 		db.prepare(`SELECT * FROM items WHERE sha256 = ? AND file_path IS NOT NULL AND removed_at IS NULL`).all(hash) as Item[]
@@ -185,38 +199,40 @@ async function adoptMoved(rel: string, abs: string, st: Stats): Promise<boolean>
 		// The same name first: a file moved rather than another copy renamed.
 		.sort((a, b) => Number(basename(b.file_path!) === basename(rel)) - Number(basename(a.file_path!) === basename(rel)));
 	for (const item of candidates) {
-		if (await locateFile(item.file_path!)) continue; // still there: this is a copy
+		if (await locateFile(item)) continue; // still there: this is a copy
 		const name = basename(rel);
 		// The title follows the file name, unless it came from somewhere else (front matter).
 		const title = item.title === basename(item.file_path!) ? name : item.title;
-		db.prepare(`UPDATE items SET file_path = ?, title = ?, kind = ? WHERE id = ?`).run(rel, title, detectKind(name), item.id);
+		db.prepare(`UPDATE items SET file_path = ?, tree = ?, title = ?, kind = ? WHERE id = ?`).run(
+			rel, tree, title, detectKind(name), item.id
+		);
 		stamp(item.id, st);
-		await clearFailureNote(rel);
-		record({ path: rel, status: 'moved', itemId: item.id, message: `from ${item.file_path}` });
+		await clearFailureNote(tree, rel);
+		record({ path: keyOf(tree, rel), status: 'moved', itemId: item.id, message: `from ${shownPath(item.tree, item.file_path!)}` });
 		return true;
 	}
 	return false;
 }
 
 /** Bring one file's item up to date. */
-async function syncFile(rel: string, abs: string, settle = true): Promise<void> {
+async function syncFile(tree: Tree, rel: string, abs: string, settle = true): Promise<void> {
 	if (!explain(rules(), rel).included) return;
 	const st = await stat(abs).catch(() => null);
 	if (!st?.isFile()) return;
-	if (settle && Date.now() - st.mtimeMs < SETTLE_MS) return later(rel, SETTLE_MS);
-	const existing = getItemByPath(rel);
+	if (settle && Date.now() - st.mtimeMs < SETTLE_MS) return later(tree, rel, SETTLE_MS);
+	const existing = getItemByPath(tree, rel);
 	// Unchanged since it was indexed. (A removed item whose file is included again, because its
 	// rule was deleted by hand, is re-indexed below: that restores it.)
 	if (existing && !existing.removed_at && existing.file_size === st.size && existing.file_mtime === st.mtimeMs) return;
-	if (await failedBefore(rel, abs)) return;
-	if (!existing && (await adoptMoved(rel, abs, st))) return;
-	if ((await ingestOne(rel, abs)) === 'retry') later(rel, RETRY_MS);
+	if (await failedBefore(tree, rel, abs)) return;
+	if (!existing && (await adoptMoved(tree, rel, abs, st))) return;
+	if ((await ingestOne(tree, rel, abs)) === 'retry') later(tree, rel, RETRY_MS);
 }
 
 // ---- Walking folders ----
 
 /**
- * Included files under a directory. `prefix` is its path under data/files, used for the rules.
+ * Included files under a directory. `prefix` is its path in its tree, used for the rules.
  * Symlinks to files are followed; symlinks to folders only when `followLink` says so. Skips
  * excluded folders and files, links into the data folder, protected folders and cycles.
  */
@@ -251,39 +267,40 @@ async function walkFiles(
 	return out;
 }
 
-/** Bring every file under the folder `rel` ('' for all of data/files) up to date. */
-async function syncTree(rel: string, followLink?: (abs: string) => Promise<boolean> | boolean) {
-	const root = rel ? within(paths.files, rel) : paths.files;
+/** Bring every file under the folder `rel` of a tree ('' for all of it) up to date. */
+async function syncTree(tree: Tree, rel: string, followLink?: (abs: string) => Promise<boolean> | boolean) {
+	const root = inTree(tree, rel);
+	if (!(await lstatOrNull(root))) return;
 	for (const sub of await walkFiles(root, rel, followLink)) {
 		const fileRel = rel ? `${rel}/${sub}` : sub;
 		try {
-			await syncFile(fileRel, join(root, sub));
+			await syncFile(tree, fileRel, join(root, sub));
 		} catch (e) {
-			record({ path: fileRel, status: 'failed', message: message(e) });
+			record({ path: keyOf(tree, fileRel), status: 'failed', message: message(e) });
 		}
 	}
 }
 
-/** Something changed at `rel` (a file, a folder, or a symlink to either). */
-async function syncPath(rel: string) {
-	const abs = within(paths.files, rel);
+/** Something changed at `rel` in a tree (a file, a folder, or a symlink to either). */
+async function syncPath(tree: Tree, rel: string) {
+	const abs = within(paths[tree], rel);
 	const st = await lstatOrNull(abs);
 	// Gone: its item (if any) is hidden until the file comes back or turns up elsewhere.
 	if (!st) return;
-	if (await reachedThroughDataLink(rel)) return;
+	if (await reachedThroughDataLink(tree, rel)) return;
 	const target = st.isSymbolicLink() ? await stat(abs).catch(() => null) : st;
 	if (!target) {
-		await writeFailureNote(rel, `Broken symlink (points to ${await readlink(abs)}).`);
+		await writeFailureNote(tree, rel, `Broken symlink (points to ${await readlink(abs)}).`);
 		return;
 	}
 	if (target.isDirectory()) {
 		if (!explain(rules(), `${rel}/x`).included) return; // the folder or one above it is excluded
 		// A folder that appeared (or a link that was touched): look everywhere inside it.
 		const started = Date.now();
-		await syncTree(rel);
-		if (st.isSymbolicLink()) markChecked(rel, started);
+		await syncTree(tree, rel);
+		if (st.isSymbolicLink()) markChecked(tree, rel, started);
 	} else if (target.isFile()) {
-		await syncFile(rel, abs);
+		await syncFile(tree, rel, abs);
 	}
 }
 
@@ -293,9 +310,9 @@ const pending = new Set<string>();
 let timer: ReturnType<typeof setTimeout> | null = null;
 let due = 0;
 
-/** Look at `rel` again after `delay` ms (sooner if something else is due sooner). */
-function later(rel: string, delay = DEBOUNCE_MS) {
-	pending.add(rel);
+/** Look at `rel` in a tree again after `delay` ms (sooner if something else is due sooner). */
+function later(tree: Tree, rel: string, delay = DEBOUNCE_MS) {
+	pending.add(keyOf(tree, rel));
 	const at = Date.now() + delay;
 	if (timer && due <= at) return;
 	if (timer) clearTimeout(timer);
@@ -312,11 +329,11 @@ async function flush() {
 	pending.clear();
 	// A folder covers everything in it.
 	const tops = all.filter((p) => !all.some((o) => o !== p && p.startsWith(`${o}/`)));
-	for (const rel of tops) {
+	for (const key of tops) {
 		try {
-			await syncPath(rel);
+			await syncPath(...fromKey(key));
 		} catch (e) {
-			record({ path: rel, status: 'failed', message: message(e) });
+			record({ path: key, status: 'failed', message: message(e) });
 		}
 	}
 }
@@ -330,38 +347,42 @@ async function flush() {
 async function removeExcluded() {
 	const r = rules();
 	// Items removed from the library are kept on purpose (to be restored); leave them alone.
-	const items = db.prepare(`SELECT id, file_path FROM items WHERE file_path IS NOT NULL AND removed_at IS NULL`).all() as {
-		id: number;
-		file_path: string;
-	}[];
+	const items = db
+		.prepare(
+			`SELECT id, file_path, coalesce(tree, 'managed') AS tree FROM items WHERE file_path IS NOT NULL AND removed_at IS NULL`
+		)
+		.all() as { id: number; file_path: string; tree: Tree }[];
 	for (const item of items) {
 		const why = explain(r, item.file_path);
 		let message = `Excluded by rule on line ${why.rule?.line}`;
 		if (why.included) {
-			if (!(await reachedThroughDataLink(item.file_path))) continue;
+			if (!(await reachedThroughDataLink(item.tree, item.file_path))) continue;
 			message = "Points into the app's data folder";
 		}
 		deleteItem(item.id);
 		if (state.reconcile) state.reconcile.removed++;
-		record({ path: item.file_path, status: 'removed', message });
+		record({ path: keyOf(item.tree, item.file_path), status: 'removed', message });
 	}
 }
 
 /**
  * Bring the index in line with the rules: remove items that are now excluded, and index files in
- * data/files (linked folders included) that are now included but not yet indexed. Existing items
+ * both trees (linked folders included) that are now included but not yet indexed. Existing items
  * are not re-checked: that's for the watcher, the startup pass and touching links.
  */
 async function reconcile() {
 	await removeExcluded();
-	for (const rel of await walkFiles(paths.files, '')) {
-		// Not indexed yet, or removed from the library and now included again (its rule was deleted
-		// by hand): index it. A removed item is re-indexed into the same item, so it's restored.
-		const existing = getItemByPath(rel);
-		if (existing && !existing.removed_at) continue;
-		const abs = within(paths.files, rel);
-		if (await failedBefore(rel, abs)) continue;
-		if ((await ingestOne(rel, abs)) === 'ok' && getItemByPath(rel)) state.reconcile!.added++;
+	for (const tree of TREES) {
+		for (const rel of await walkFiles(paths[tree], '')) {
+			// Not indexed yet, or removed from the library and now included again (its rule was
+			// deleted by hand): index it. A removed item is re-indexed into the same item, so it's
+			// restored.
+			const existing = getItemByPath(tree, rel);
+			if (existing && !existing.removed_at) continue;
+			const abs = within(paths[tree], rel);
+			if (await failedBefore(tree, rel, abs)) continue;
+			if ((await ingestOne(tree, rel, abs)) === 'ok' && getItemByPath(tree, rel)) state.reconcile!.added++;
+		}
 	}
 	state.reconcile!.running = false;
 	console.log(`[files] reconciled: ${state.reconcile!.removed} removed, ${state.reconcile!.added} added`);
@@ -377,7 +398,7 @@ export function reconcileNow(): Promise<void> {
 // ---- Startup ----
 
 /**
- * Catch up with what changed while the app was stopped: every file in data/files, except inside
+ * Catch up with what changed while the app was stopped: every file in both trees, except inside
  * symlinked folders whose link hasn't been touched (or added) since it was last looked inside.
  */
 async function startupSync() {
@@ -385,20 +406,23 @@ async function startupSync() {
 	// The first time there is no record: don't look inside links (touch one to have it checked).
 	const first = getMeta(SYNCED_AT);
 	if (!first) setMeta(SYNCED_AT, String(started));
-	const since = (rel: string) => Number(getMeta(checkedKey(rel)) ?? first ?? started);
-	const followed: string[] = [];
-	await syncTree('', async (abs) => {
-		const rel = relative(paths.files, abs).split(sep).join('/');
-		if (((await lstatOrNull(abs))?.mtimeMs ?? 0) <= since(rel)) return false;
-		followed.push(rel);
-		return true;
-	});
-	for (const rel of followed) markChecked(rel, started);
-	console.log(`[files] startup pass done${followed.length ? ` (looked inside ${followed.join(', ')})` : ''}`);
+	const followed: [Tree, string][] = [];
+	for (const tree of TREES) {
+		const since = (rel: string) => Number(getMeta(checkedKey(tree, rel)) ?? first ?? started);
+		await syncTree(tree, '', async (abs) => {
+			const rel = relative(paths[tree], abs).split(sep).join('/');
+			if (((await lstatOrNull(abs))?.mtimeMs ?? 0) <= since(rel)) return false;
+			followed.push([tree, rel]);
+			return true;
+		});
+	}
+	for (const [tree, rel] of followed) markChecked(tree, rel, started);
+	const looked = followed.map(([t, r]) => keyOf(t, r)).join(', ');
+	console.log(`[files] startup pass done${looked ? ` (looked inside ${looked})` : ''}`);
 }
 
 /**
- * data/inbox is retired. Anything still in it moves to the same place in data/files, to be
+ * data/inbox is retired. Anything still in it moves to the same place in data/managed, to be
  * indexed there; an entry whose place is taken stays put, with a message.
  */
 async function emptyOldInbox() {
@@ -410,14 +434,14 @@ async function emptyOldInbox() {
 			await rm(join(inbox, name), { force: true });
 			continue;
 		}
-		const dest = within(paths.files, name);
+		const dest = within(paths.managed, name);
 		if (await lstatOrNull(dest)) {
-			console.warn(`[files] data/inbox/${name} not moved: data/files/${name} already exists`);
+			console.warn(`[files] data/inbox/${name} not moved: data/managed/${name} already exists`);
 			continue;
 		}
 		await rename(join(inbox, name), dest);
-		console.log(`[files] moved data/inbox/${name} to data/files/${name}`);
-		later(name);
+		console.log(`[files] moved data/inbox/${name} to data/managed/${name}`);
+		later('managed', name);
 	}
 	await rmdir(inbox).catch(() => {}); // only once empty
 }
@@ -428,12 +452,14 @@ async function emptyOldInbox() {
  */
 async function reindexUnhashed() {
 	const rows = db
-		.prepare(`SELECT file_path FROM items WHERE sha256 IS NULL AND file_path IS NOT NULL AND removed_at IS NULL`)
-		.pluck()
-		.all() as string[];
-	for (const rel of rows) {
-		const found = await locateFile(rel);
-		if (found) await ingestOne(rel, found.abs);
+		.prepare(
+			`SELECT file_path, coalesce(tree, 'managed') AS tree FROM items
+			 WHERE sha256 IS NULL AND file_path IS NOT NULL AND removed_at IS NULL`
+		)
+		.all() as { file_path: string; tree: Tree }[];
+	for (const r of rows) {
+		const found = await locateFile(r);
+		if (found) await ingestOne(r.tree, r.file_path, found.abs);
 	}
 }
 
@@ -447,33 +473,42 @@ async function retryPdfFailures() {
 		f.toLowerCase().endsWith('.pdf.error')
 	);
 	for (const note of notes) {
-		const rel = note.slice(0, -'.error'.length).split(sep).join('/');
+		const [tree, rel] = fromKey(note.slice(0, -'.error'.length).split(sep).join('/'));
+		if (!TREES.includes(tree)) continue;
 		const text = await readFile(join(paths.failures, note), 'utf8').catch(() => '');
 		if (!text.includes('Unsupported binary file type')) continue;
-		const found = await locateFile(rel);
-		if (!found || getItemByPath(rel)) continue;
-		await clearFailureNote(rel);
-		console.log(`[files] retrying ${rel}: PDFs are supported now`);
-		await ingestOne(rel, found.abs);
+		const found = await locateFile({ tree, file_path: rel });
+		if (!found || getItemByPath(tree, rel)) continue;
+		await clearFailureNote(tree, rel);
+		console.log(`[files] retrying ${keyOf(tree, rel)}: PDFs are supported now`);
+		await ingestOne(tree, rel, found.abs);
 	}
 }
 
-/** Watch data/files and the rules file, and catch up. Safe to call again (e.g. after a dev reload). */
+/** Watch both trees and the rules file, and catch up. Safe to call again (e.g. after a dev reload). */
 export function startSync() {
-	const g = globalThis as { __libraryInboxWatcher?: FSWatcher; __libraryFilesWatcher?: FSWatcher; __libraryRulesHooked?: boolean };
+	const g = globalThis as {
+		__libraryInboxWatcher?: FSWatcher;
+		__libraryFilesWatcher?: FSWatcher;
+		__libraryTreeWatchers?: FSWatcher[];
+		__libraryRulesHooked?: boolean;
+	};
 	g.__libraryInboxWatcher?.close(); // from before the inbox was retired
-	g.__libraryFilesWatcher?.close();
-	// Paths come relative to data/files. Inside symlinked folders nothing is reported, except
-	// the link itself changing (which is how `touch -h` asks for a folder to be checked).
-	g.__libraryFilesWatcher = watch(paths.files, { recursive: true }, (_type, name) => {
-		if (name) later(name.split(sep).join('/'));
-	});
+	g.__libraryFilesWatcher?.close(); // from before data/files was split in two
+	for (const w of g.__libraryTreeWatchers ?? []) w.close();
+	// Paths come relative to the tree. Inside symlinked folders nothing is reported, except the
+	// link itself changing (which is how `touch -h` asks for a folder to be checked).
+	g.__libraryTreeWatchers = TREES.map((tree) =>
+		watch(paths[tree], { recursive: true }, (_type, name) => {
+			if (name) later(tree, name.split(sep).join('/'));
+		})
+	);
 	if (!g.__libraryRulesHooked) {
 		g.__libraryRulesHooked = true;
 		watchRules();
 		onRulesChanged(() => void reconcileNow());
 	}
-	console.log(`[files] watching ${paths.files}`);
+	console.log(`[files] watching ${paths.managed} and ${paths.unmanaged}`);
 	// Rules may have been edited while the app was stopped.
 	void removeExcluded().catch((e) => console.error('[files] removing excluded items failed:', e));
 	serialize(emptyOldInbox).catch((e) => console.error('[files] emptying data/inbox failed:', e));
@@ -482,7 +517,7 @@ export function startSync() {
 	serialize(retryPdfFailures).catch((e) => console.error('[files] retrying PDFs failed:', e));
 }
 
-// ---- Restoring, uploads, notes ----
+// ---- Restoring ----
 
 /**
  * Bring back an item removed from the library: re-index it into the same item, so its places on
@@ -494,22 +529,23 @@ export function restoreRemoved(id: number): Promise<{ ok: boolean; message?: str
 		if (!item?.removed_at) return { ok: true }; // already back (re-applying the rules did it)
 		try {
 			if (item.file_path) {
-				const found = await locateFile(item.file_path);
-				if (!found) return { ok: false, message: `data/files/${item.file_path} is missing.` };
+				const found = await locateFile(item);
+				if (!found) return { ok: false, message: `${shownPath(item.tree, item.file_path)} is missing.` };
 				const st = await stat(found.abs);
-				await indexFile(item.file_path, found.abs);
+				await indexFile(item.tree ?? 'managed', item.file_path, found.abs);
 				stamp(item.id, st);
 			} else if (item.unindexed || item.kind === 'folder') {
 				// A folder, or a link that couldn't be fetched: no text to index, it only needs to come back.
 				db.prepare(`UPDATE items SET removed_at = NULL WHERE id = ?`).run(item.id);
 			} else {
-				// A link: its text was kept.
+				// A link from before links were files: its text was kept.
 				await addItem(
 					{ kind: item.kind, title: item.title, content: item.content, source: item.source ?? undefined, mime: item.mime ?? undefined },
 					item.id
 				);
 			}
-			record({ path: item.file_path ?? item.title, status: 'ingested', itemId: item.id, message: 'Restored' });
+			const path = item.file_path ? keyOf(item.tree ?? 'managed', item.file_path) : item.title;
+			record({ path, status: 'ingested', itemId: item.id, message: 'Restored' });
 			return { ok: true };
 		} catch (e) {
 			return { ok: false, message: message(e) };
@@ -517,61 +553,123 @@ export function restoreRemoved(id: number): Promise<{ ok: boolean; message?: str
 	});
 }
 
-/** A folder in data/files the library may write into: really inside it, not through a symlink. */
-async function writableFolder(rel: string): Promise<string> {
-	const dir = rel ? within(paths.files, rel) : paths.files;
+/**
+ * Re-index an item's file now (the Re-index button), through the queue. `refetch`: for a link,
+ * fetch its page again even though its URL hasn't changed.
+ */
+export function reindexItem(item: Item, refetch = false): Promise<void> {
+	return serialize(async () => {
+		const found = await locateFile(item);
+		if (!found || !item.file_path) throw new Error(`${shownPath(item.tree, item.file_path ?? '')} is missing.`);
+		const st = await stat(found.abs);
+		const tree = item.tree ?? 'managed';
+		const r = await indexFile(tree, item.file_path, found.abs, { refetch });
+		stamp(r.itemId, st);
+		await clearFailureNote(tree, item.file_path);
+		record({ path: keyOf(tree, item.file_path), status: r.changed ? 'ingested' : 'unchanged', itemId: r.itemId });
+	});
+}
+
+// ---- Uploads, notes, links: files the library writes, in data/managed ----
+
+/** A folder in data/managed, made if need be. */
+async function managedFolder(rel: string): Promise<string> {
+	const dir = inTree('managed', rel);
 	await mkdir(dir, { recursive: true });
-	const [root, real] = await Promise.all([realpath(paths.files), realpath(dir)]);
-	const back = relative(root, real);
-	if (back.startsWith('..') || isAbsolute(back)) throw new Error(`data/files/${rel} is a linked folder; not writing into it.`);
 	return dir;
 }
 
+/** `name` in `folder` of data/managed, numbered if taken: "idea.md", "idea 2.md", ... */
+async function freeName(folder: string, name: string): Promise<string> {
+	const ext = extname(name);
+	const stem = name.slice(0, name.length - ext.length);
+	for (let n = 1; ; n++) {
+		const candidate = n === 1 ? name : `${stem} ${n}${ext}`;
+		if (!(await lstatOrNull(within(paths.managed, folder ? `${folder}/${candidate}` : candidate)))) return candidate;
+	}
+}
+
 /**
- * Save an uploaded file in data/files (in `folder`, or at the top) and index it right away,
- * through the same queue and rules as anything put there by hand. A file of the library's own
- * at the same path is replaced (and re-indexed into the same item). Returns what happened.
+ * Save an uploaded file in data/managed (in `folder`, or at the top) and index it right away,
+ * through the same queue and rules as anything put there by hand. A file at the same path is
+ * replaced (and re-indexed into the same item). Returns what happened.
  */
 export async function saveUpload(file: File, folder = ''): Promise<SyncEvent> {
 	const base = basename(file.name) || 'upload';
 	const rel = folder ? `${folder}/${base}` : base;
-	const dir = await writableFolder(folder);
-	const abs = join(dir, base);
-	if ((await lstatOrNull(abs)) && !(await ownedFile(rel)))
-		throw new Error(`data/files/${rel} already exists and isn't a file of the library's own.`);
+	const abs = join(await managedFolder(folder), base);
 	await writeFile(abs, new Uint8Array(await file.arrayBuffer()));
 	const now = () => new Date().toISOString();
+	const key = keyOf('managed', rel);
 	const why = explain(rules(), rel);
 	if (!why.included)
-		return { path: rel, status: 'excluded', message: `Saved, not indexed: rule on line ${why.rule?.line}`, at: now() };
+		return { path: key, status: 'excluded', message: `Saved, not indexed: rule on line ${why.rule?.line}`, at: now() };
 	return serialize(async () => {
 		const before = state.recent[0];
-		await syncFile(rel, abs, false);
+		await syncFile('managed', rel, abs, false);
 		const ev = state.recent[0];
-		return ev && ev !== before && ev.path === rel ? ev : { path: rel, status: 'retrying', message: 'Not indexed yet.', at: now() };
+		return ev && ev !== before && ev.path === key ? ev : { path: key, status: 'retrying', message: 'Not indexed yet.', at: now() };
 	});
 }
 
 const NOTES = 'notes';
 
 /**
- * Save pasted text as a file under data/files/notes/ and index it like any other file. `fileName`
- * is made safe and, if taken, numbered: "idea.md", "idea 2.md", ...
+ * Save pasted text as a file under data/managed/notes/ and index it like any other file.
+ * `fileName` is made safe and, if taken, numbered: "idea.md", "idea 2.md", ...
  */
 export async function saveNote(fileName: string, text: string): Promise<SyncEvent> {
 	const safe = fileName.replace(/[/\\:\0]/g, '-').replace(/^\.+/, '').trim() || 'note.txt';
-	const ext = extname(safe);
-	const stem = safe.slice(0, safe.length - ext.length);
-	for (let n = 1; ; n++) {
-		const name = n === 1 ? safe : `${stem} ${n}${ext}`;
-		if (await lstatOrNull(within(paths.files, `${NOTES}/${name}`))) continue;
-		return saveUpload(new File([text], name), NOTES);
-	}
+	return saveUpload(new File([text], await freeName(NOTES, safe)), NOTES);
+}
+
+/**
+ * Add a link: fetch the page, write a .link file for it in `folder` of data/managed (named after
+ * its host and path, with `title` or the page's title, and the page's icon as its cover if it
+ * declares one), and index it. An image or a PDF is saved there as a file of its own instead.
+ * Returns the item's id.
+ */
+export function saveLink(url: string, title: string | undefined, folder: string): Promise<number> {
+	return serialize(async () => {
+		const fetched = await fetchUrl(url);
+		const dir = await managedFolder(folder);
+		const at = (name: string) => (folder ? `${folder}/${name}` : name);
+		if (!('why' in fetched) && /^(image\/|application\/pdf)/i.test(fetched.type)) {
+			// Indexed like any file: an image is described, a PDF's text extracted.
+			let name = basename(decodeURIComponent(new URL(url).pathname)).replace(/[\\:\0]/g, '-').replace(/^\.+/, '');
+			name ||= 'download';
+			if (/pdf/i.test(fetched.type) && !/\.pdf$/i.test(name)) name += '.pdf';
+			name = await freeName(folder, name);
+			const abs = join(dir, name);
+			await writeFile(abs, fetched.bytes);
+			const st = await stat(abs);
+			const { itemId } = await indexFile('managed', at(name), abs);
+			stamp(itemId, st);
+			db.prepare(`UPDATE items SET source = ?, title = coalesce(?, title) WHERE id = ?`).run(url, title || null, itemId);
+			record({ path: keyOf('managed', at(name)), status: 'ingested', itemId });
+			return itemId;
+		}
+		const page = 'why' in fetched ? null : fetched;
+		const html = page && /html/i.test(page.type) ? new TextDecoder().decode(page.bytes) : '';
+		const cover = page && html ? pageIcon(html, page.finalUrl) : null;
+		const name = await freeName(folder, linkFileName(url));
+		const text = linkFileText(url, { title: title || htmlToText(html).title || undefined, cover });
+		const abs = join(dir, name);
+		await writeFile(abs, text);
+		const st = await stat(abs);
+		const fields = {
+			tree: 'managed' as const, rel: at(name), sha256: sha256(new TextEncoder().encode(text)), title, cover, fileTags: []
+		};
+		const itemId = await indexFetchedLink(url, fetched, fields);
+		stamp(itemId, st);
+		record({ path: keyOf('managed', at(name)), status: 'ingested', itemId });
+		return itemId;
+	});
 }
 
 export function syncStatus() {
 	return {
-		dir: paths.files,
+		dirs: [paths.managed, paths.unmanaged],
 		current: state.current,
 		waiting: pending.size,
 		retrying: [...state.attempts.keys()],

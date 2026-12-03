@@ -5,13 +5,19 @@ export const KINDS = ['link', 'text', 'markdown', 'pdf', 'latex', 'code', 'image
  */
 export type ItemKind = (typeof KINDS)[number] | 'folder';
 
+/** Which of the library's two folders a file is in (see paths.ts). */
+export type Tree = 'managed' | 'unmanaged';
+
 export interface Item {
 	id: number;
 	kind: ItemKind;
 	title: string;
 	source: string | null;
 	mime: string | null;
+	/** Its file's path, relative to its tree; null for folder items (and old links with no file). */
 	file_path: string | null;
+	/** The tree its file is in. */
+	tree: Tree | null;
 	content: string;
 	/** Its tags: added on the item page, or from a Markdown file's front matter. */
 	tags: string[];
@@ -22,8 +28,8 @@ export interface Item {
 	/** The first ~400 characters of the indexed text. */
 	preview: string | null;
 	/**
-	 * Where the item appears in the library's folders, if not where its file is: links (which
-	 * have no file) and notes can be shown in any folder. '' is the top level.
+	 * Where the item appears in the library's folders, if not where its file is: notes can be
+	 * shown in any folder. '' is the top level.
 	 */
 	folder: string | null;
 	/**
@@ -40,8 +46,9 @@ export interface Item {
 	file_size?: number | null;
 	file_mtime?: number | null;
 	/**
-	 * An image shown on the item's card instead of its excerpt: a Markdown file's front matter
-	 * `cover`, relative to the file's folder, served from /item/<id>/<cover>.
+	 * An image shown on the item's card instead of its excerpt: the front matter `cover` of a
+	 * Markdown or .link file, a URL or a path relative to the file's folder (served from
+	 * /item/<id>/<cover>).
 	 */
 	cover?: string | null;
 }

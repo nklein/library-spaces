@@ -2,7 +2,7 @@ import { error } from '@sveltejs/kit';
 import { lstat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { getItem } from '#lib/server/db.ts';
-import { locateFile } from '#lib/server/paths.ts';
+import { locateFile, shownPath } from '#lib/server/paths.ts';
 import { serveFile, typeFor } from '#lib/server/serve.ts';
 import { thumbnail } from '#lib/server/thumbs.ts';
 import type { RequestHandler } from './$types';
@@ -20,8 +20,8 @@ export const GET: RequestHandler = async ({ params, request, url }) => {
 	const parts = params.path.split('/');
 	if (!params.path || parts.some((p) => !p || p === '.' || p === '..' || p.includes('\\') || p.includes('\0')))
 		error(400, 'Only paths down from the item’s folder');
-	const found = await locateFile(item.file_path);
-	if (!found) error(404, `data/files/${item.file_path} is missing`);
+	const found = await locateFile(item);
+	if (!found) error(404, `${shownPath(item.tree, item.file_path)} is missing`);
 	let path = dirname(found.abs);
 	for (const part of parts) {
 		path = join(path, part);

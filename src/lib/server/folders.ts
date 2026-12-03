@@ -1,5 +1,6 @@
-import { lstat, realpath, rm, unlink } from 'node:fs/promises';
-import { dirname, isAbsolute, relative } from 'node:path';
+import { readdirSync } from 'node:fs';
+import { lstat, rm, unlink } from 'node:fs/promises';
+import { join } from 'node:path';
 import { cleanFolder, folderOf, folderPathOf, inside } from '#lib/browse.ts';
 import type { Item } from '#lib/types.ts';
 import { db, deleteItem, getItem, softRemoveItem } from './db';
@@ -20,7 +21,7 @@ import { dropThumbnails } from './thumbs';
  * folders, or links and notes shown there). A folder item (kind 'folder') stands for one
  * explicitly: made when a folder is created empty, put on a space, or removed from the library.
  * These folders are virtual: creating one makes no directory on disk, so only links and notes
- * can be put in it (files appear where they are in data/files).
+ * can be put in it (files appear where they are in their trees).
  */
 
 /** The folder item for `path`, removed or not, if there is one. */
@@ -103,53 +104,62 @@ export async function restoreFolder(path: string): Promise<{ ok: boolean; messag
 	return failed.length ? { ok: false, message: `Some items couldn't be restored. ${failed.join('; ')}` } : { ok: true };
 }
 
-/** The directory `path` in data/files if the library owns it (as for files, see ownedFile). */
-async function ownedDir(path: string): Promise<string | null | undefined> {
-	const abs = within(paths.files, path);
-	const st = await lstat(abs).catch(() => null);
-	if (!st) return undefined; // no such directory: the folder is only virtual
-	if (!st.isDirectory()) return null;
-	const [root, dir] = await Promise.all([realpath(paths.files), realpath(dirname(abs))]).catch(() => []);
-	if (!root || !dir) return null;
-	const back = relative(root, dir);
-	return back.startsWith('..') || isAbsolute(back) ? null : abs;
-}
-
 /**
- * Whether Delete (rather than Forget) applies to a removed folder: its directory on disk, if it
- * has one, and every file of its items belong to the library, none in a linked folder.
+ * Whether Delete (rather than Forget) applies to a removed folder: none of it is in
+ * data/unmanaged, neither a folder at its path nor a file of its items.
  */
 export async function folderOwned(path: string, items: Item[]): Promise<boolean> {
-	if ((await ownedDir(path)) === null) return false;
-	for (const i of items) if (i.file_path && !(await ownedFile(i.file_path))) return false;
-	return true;
+	if (await lstat(within(paths.unmanaged, path)).catch(() => null)) return false;
+	return items.every((i) => !i.file_path || ownedFile(i));
 }
 
 /**
- * Drop a removed folder for good. Delete: its items go, its directory in data/files is deleted
- * with everything in it (symlinks in it are removed, not followed), and so are its rules. Forget,
- * when anything is in a linked folder: its items go but no file is touched, and its rules stay
- * (marked forgotten) so nothing in it is indexed again.
+ * Drop a removed folder for good: its items go. What's in data/managed is deleted: its directory
+ * there with everything in it (symlinks in it are removed, not followed), and its items' files
+ * elsewhere (notes shown in it). Nothing in data/unmanaged is touched; if any of it was there,
+ * its rules stay (marked forgotten) so nothing in it is indexed again, otherwise they go too.
  */
 export async function dropFolder(path: string): Promise<{ deleted: boolean }> {
 	const items = itemsIn(path, true);
 	const deleted = await folderOwned(path, items);
+	await rm(within(paths.managed, path), { recursive: true, force: true });
+	for (const i of items) {
+		const abs = ownedFile(i);
+		if (abs) await unlink(abs).catch(() => {});
+	}
+	const elsewhere = filesElsewhere(items, path);
 	if (deleted) {
-		const dir = await ownedDir(path);
-		if (dir) await rm(dir, { recursive: true });
-		for (const f of filesElsewhere(items, path)) {
-			const abs = await ownedFile(f);
-			if (abs) await unlink(abs).catch(() => {});
-		}
 		await unexcludeFolderPath(path);
-		for (const f of filesElsewhere(items, path)) await unexcludeExactPath(f);
+		for (const f of elsewhere) await unexcludeExactPath(f);
 	} else {
 		await forgetRemovedFolder(path);
-		for (const f of filesElsewhere(items, path)) await forgetRemovedPath(f);
+		for (const f of elsewhere) await forgetRemovedPath(f);
 	}
 	for (const i of items) {
 		deleteItem(i.id);
 		await dropThumbnails(i.id);
 	}
 	return { deleted };
+}
+
+/**
+ * Symlinks in data/managed, by path. They belong in data/unmanaged: in data/managed, the
+ * library deletes what's asked of it, even inside a linked folder (another repository). The
+ * library views warn about them.
+ */
+export function managedSymlinks(): string[] {
+	const out: string[] = [];
+	const visit = (dir: string, rel: string) => {
+		for (const e of readdirSync(dir, { withFileTypes: true })) {
+			const sub = rel ? `${rel}/${e.name}` : e.name;
+			if (e.isSymbolicLink()) out.push(sub);
+			else if (e.isDirectory() && e.name !== '.git' && e.name !== 'node_modules') visit(join(dir, e.name), sub);
+		}
+	};
+	try {
+		visit(paths.managed, '');
+	} catch {
+		// Not there yet (before the first startup).
+	}
+	return out;
 }

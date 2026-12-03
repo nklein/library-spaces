@@ -5,7 +5,7 @@ import { config } from './config';
 
 /**
  * Include/exclude rules for what gets indexed, kept in data/index-rules.txt (editable on disk or
- * on the /rules page). Paths are relative to data/files.
+ * on the /rules page). Paths are relative to data/managed and data/unmanaged alike.
  */
 
 export interface Rule {
@@ -24,11 +24,11 @@ export interface RuleError {
 mkdirSync(config.dataDir, { recursive: true });
 export const RULES_FILE = join(config.dataDir, 'index-rules.txt');
 
-export const DEFAULT_RULES = `# What gets indexed from data/files.
+export const DEFAULT_RULES = `# What gets indexed from data/managed and data/unmanaged.
 #
 # One rule per line:   include|exclude   name|regex   <pattern>
 #   name   exact match on a file or folder name, at any depth (e.g. node_modules)
-#   regex  JavaScript regular expression tested against the path under data/files,
+#   regex  JavaScript regular expression tested against the path in either folder,
 #          e.g. "notes/rust/hello.rs". Folder paths end with "/", e.g. "library-app/build/".
 #
 # Later lines win; anything no line matches is included. An excluded folder is skipped

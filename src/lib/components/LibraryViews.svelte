@@ -25,6 +25,8 @@
 			folders: Folder[];
 			items: Item[];
 			counts: Record<string, number>;
+			/** Symlinks in data/managed here, which belong in data/unmanaged. */
+			strayLinks: string[];
 		};
 		switcher: Snippet;
 		/** A folder that couldn't be made or removed. */
@@ -128,7 +130,7 @@
 				<span class="muted">›</span>
 				<a href={href({ dir: c.dir })}>{c.name}</a>
 			{/each}
-			<!-- Links and notes can be shown in any folder, so offer to add them right here. -->
+			<!-- A link is written into this folder as a .link file; a note can be shown in any folder. -->
 			<span class="add-here">
 				<a href="/add?folder={encodeURIComponent(data.dir)}#link">+ Link here</a>
 				<a href="/add?folder={encodeURIComponent(data.dir)}#paste">+ Note here</a>
@@ -167,6 +169,19 @@
 		</form>
 	{/if}
 	{#if error}<p class="error small">{error}</p>{/if}
+	{#if data.strayLinks.length}
+		<div class="stray small" role="note">
+			<p>
+				{data.strayLinks.length === 1 ? 'This is a symlink' : 'These are symlinks'} in <code>data/managed</code>,
+				where the library deletes files when asked to, even through a link into another folder. Links
+				to folders and files elsewhere belong in <code>data/unmanaged</code>, at the same path, where
+				nothing is ever written or deleted:
+			</p>
+			<ul>
+				{#each data.strayLinks as l (l)}<li><code>{l}</code></li>{/each}
+			</ul>
+		</div>
+	{/if}
 
 	{#if !data.folders.length && !data.items.length}
 		<p class="muted">
@@ -218,6 +233,13 @@
 {/if}
 
 <style>
+	.stray {
+		margin: 0.5rem 0 1rem; padding: 0.5rem 0.8rem; border-radius: var(--radius);
+		border: 1px solid color-mix(in srgb, var(--danger) 45%, transparent);
+		background: color-mix(in srgb, var(--danger) 8%, transparent);
+	}
+	.stray p { margin: 0 0 0.3rem; }
+	.stray ul { margin: 0; padding-left: 1.2rem; }
 	.toolbar { display: flex; flex-wrap: wrap; gap: 1rem; align-items: center; margin-bottom: 1.25rem; }
 	.toggle { display: inline-flex; align-items: center; gap: 0.45rem; color: var(--text); text-decoration: none; font-size: 0.9rem; }
 	.track { width: 2rem; height: 1.1rem; border-radius: 999px; background: var(--border); position: relative; transition: background 0.15s; }

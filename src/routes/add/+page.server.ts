@@ -2,8 +2,7 @@ import { fail, redirect } from '@sveltejs/kit';
 import { extname } from 'node:path';
 import { allFolders, cleanFolder } from '#lib/browse.ts';
 import { listShownItems, setItemFolder } from '#lib/server/db.ts';
-import { ingestLink } from '#lib/server/ingest.ts';
-import { saveNote, saveUpload, syncStatus, type SyncEvent } from '#lib/server/sync.ts';
+import { saveLink, saveNote, saveUpload, syncStatus, type SyncEvent } from '#lib/server/sync.ts';
 import type { Actions, PageServerLoad } from './$types';
 
 function message(e: unknown) {
@@ -24,7 +23,7 @@ function folderField(form: FormData): string | null {
 }
 
 export const actions: Actions = {
-	/** Uploads are saved in data/files and indexed like anything put there by hand. */
+	/** Uploads are saved in data/managed and indexed like anything put there by hand. */
 	files: async ({ request }) => {
 		const form = await request.formData();
 		const files = form.getAll('files').filter((f): f is File => f instanceof File && f.size > 0);
@@ -43,6 +42,7 @@ export const actions: Actions = {
 		return { form: 'files', results };
 	},
 
+	/** A link is written as a .link file in the folder (in data/managed) and indexed. */
 	link: async ({ request }) => {
 		const form = await request.formData();
 		const url = String(form.get('url') ?? '').trim();
@@ -50,15 +50,14 @@ export const actions: Actions = {
 		const title = String(form.get('title') ?? '').trim() || undefined;
 		let id: number;
 		try {
-			id = await ingestLink(url, { title });
+			id = await saveLink(url, title, folderField(form) ?? '');
 		} catch (e) {
 			return fail(500, { form: 'link', error: message(e) });
 		}
-		setItemFolder(id, folderField(form));
 		redirect(303, `/item/${id}/`);
 	},
 
-	/** Pasted text is saved as a file under data/files/notes/ and indexed like any other file. */
+	/** Pasted text is saved as a file under data/managed/notes/ and indexed like any other file. */
 	text: async ({ request }) => {
 		const form = await request.formData();
 		let name = String(form.get('name') ?? '').trim() || 'note';
@@ -82,7 +81,7 @@ export const actions: Actions = {
 		}
 		return fail(500, {
 			form: 'text',
-			error: `Saved as data/files/${result.path} but not indexed: ${result.status}${result.message ? ` (${result.message})` : ''}.`
+			error: `Saved as data/${result.path} but not indexed: ${result.status}${result.message ? ` (${result.message})` : ''}.`
 		});
 	}
 };

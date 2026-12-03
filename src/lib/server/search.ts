@@ -2,7 +2,8 @@ import { checkEmbedModel, db, ensureVectorTable, hasVectorTable } from './db';
 import { cancellableChatClient, embed } from './ollama';
 import { config } from './config';
 import { readItemFile } from './ingest';
-import type { AskEvent, ItemKind, SearchHit } from '#lib/types.ts';
+import type { FileRef } from './paths';
+import type { AskEvent, ItemKind, SearchHit, Tree } from '#lib/types.ts';
 
 /**
  * Hybrid retrieval. Embeddings find passages close in *meaning*, but miss exact names: a question
@@ -65,6 +66,7 @@ interface ChunkRow {
 	kind: ItemKind;
 	title: string;
 	file_path: string | null;
+	tree: Tree | null;
 	sha256: string | null;
 	text: string;
 	start: number | null;
@@ -75,9 +77,10 @@ interface ChunkRow {
 /** Text of items' files, read once per search. Null if the file is gone. */
 function fileReader() {
 	const cache = new Map<string, ReturnType<typeof readItemFile>>();
-	return (path: string, sha: string | null) => {
-		if (!cache.has(path)) cache.set(path, readItemFile(path, sha));
-		return cache.get(path)!;
+	return (ref: FileRef, sha: string | null) => {
+		const key = `${ref.tree}/${ref.file_path}`;
+		if (!cache.has(key)) cache.set(key, readItemFile(ref, sha));
+		return cache.get(key)!;
 	};
 }
 
@@ -122,7 +125,7 @@ async function exactHits(terms: Terms, queryVec: Buffer, read: ReturnType<typeof
 		.map(([id]) => id);
 	let chunks = db
 		.prepare(
-			`SELECT c.id, c.item_id, i.kind, i.title, i.file_path, i.sha256, c.text, c.start, c.end, c.page
+			`SELECT c.id, c.item_id, i.kind, i.title, i.file_path, i.tree, i.sha256, c.text, c.start, c.end, c.page
 			 FROM chunks c JOIN items i ON i.id = c.item_id
 			 WHERE c.id IN (${best.map(() => '?').join(',')})`
 		)
@@ -160,7 +163,7 @@ async function exactHits(terms: Terms, queryVec: Buffer, read: ReturnType<typeof
 		let from = 0;
 		let to = full.length;
 		if (chunk.start !== null && chunk.end !== null && chunk.file_path) {
-			const file = await read(chunk.file_path, chunk.sha256);
+			const file = await read(chunk, chunk.sha256);
 			if (!file) continue;
 			full = file.text;
 			current = file.current;
@@ -253,7 +256,7 @@ function pagesOf(lines: string[], page: number, first: number, last: number) {
 async function meaningHits(queryVec: Buffer, k: number, read: ReturnType<typeof fileReader>): Promise<SearchHit[]> {
 	const rows = db
 		.prepare(
-			`SELECT c.item_id, i.kind, i.title, c.text, v.distance, c.start, c.end, c.page, i.file_path, i.sha256
+			`SELECT c.item_id, i.kind, i.title, c.text, v.distance, c.start, c.end, c.page, i.file_path, i.tree, i.sha256
 			 FROM (SELECT chunk_id, distance FROM vec_chunks WHERE embedding MATCH ? AND k = ?) v
 			 JOIN chunks c ON c.id = v.chunk_id
 			 JOIN items i ON i.id = c.item_id
@@ -264,12 +267,13 @@ async function meaningHits(queryVec: Buffer, k: number, read: ReturnType<typeof 
 		end: number | null;
 		page: number | null;
 		file_path: string | null;
+		tree: Tree | null;
 		sha256: string | null;
 	})[];
 
 	// Chunks of text files are ranges of the file: read them from the files themselves.
 	return Promise.all(
-		rows.map(async ({ start, end, page, file_path, sha256, ...row }): Promise<SearchHit> => {
+		rows.map(async ({ start, end, page, file_path, tree, sha256, ...row }): Promise<SearchHit> => {
 			const hit: SearchHit = { ...row, match: 'meaning', path: file_path ?? undefined };
 			if (page !== null)
 				return {
@@ -278,7 +282,7 @@ async function meaningHits(queryVec: Buffer, k: number, read: ReturnType<typeof 
 					pages: { start: page, end: page + formFeeds(row.text) }
 				};
 			if (start === null || end === null || !file_path) return hit;
-			const file = await read(file_path, sha256);
+			const file = await read({ tree, file_path }, sha256);
 			if (!file) return { ...hit, text: '', note: 'The file is missing.' };
 			const text = file.text.slice(start, end);
 			return file.current

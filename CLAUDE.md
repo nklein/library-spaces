@@ -16,9 +16,10 @@ file is for working on the code.
 
 - `src/lib/server/`
   - `db.ts` — schema and migrations (additive `ALTER TABLE`s run at import), item/meta helpers.
-  - `ingest.ts` — chunking, embedding, `indexFile`, links, SVG rendering/description.
-  - `sync.ts` — watches `data/files` (not inside symlinked folders), indexes new and changed
-    files, follows moved files by hash, catches up at startup, applies index rules,
+  - `ingest.ts` — chunking, embedding, `indexFile` (`.link` files too), SVG rendering/description.
+  - `links.ts` — the `.link` file format, fetching pages, page text and icons.
+  - `sync.ts` — watches `data/managed` and `data/unmanaged` (not inside symlinked folders),
+    indexes new and changed files, writes uploads, notes and `.link` files, follows moved files by hash, catches up at startup, applies index rules,
     reconciles on rule changes, restores removed items. All indexing goes through its `serialize`
     queue (one thing at a time: Ollama handles one request per model).
   - `rules.ts` — `data/index-rules.txt` parsing, watching, saving.
@@ -26,8 +27,8 @@ file is for working on the code.
   - `search.ts` — hybrid retrieval (keyword lines via FTS5 + embeddings) and streamed answers.
   - `spaces.ts` — spaces, cards, arrows; `applySpaceOp` handles the canvas's saves.
   - `migrate.ts` — one-off data migrations run at startup from `hooks.server.ts`.
-  - `paths.ts` — `data/` paths; `within()` guards against escaping them; `locateFile` checks
-    `data/files`.
+  - `paths.ts` — `data/` paths; `within()` guards against escaping them; `locateFile` finds an
+    item's file in its tree.
 - `src/lib/components/SpaceView.svelte` — the canvas: tools, selection, arrows, the space dial
   and the blended transitions between spaces. Large; read the section comments.
 - `src/lib/browse.ts`, `arrows.ts`, `tags.ts`, `types.ts` — shared by server and browser.
@@ -48,9 +49,14 @@ file is for working on the code.
 
 ## Data and storage
 
-- `data/` is gitignored and is the user's library: `library.db`, `files/`,
+- `data/` is gitignored and is the user's library: `library.db`, `managed/`, `unmanaged/`,
   `failures/`, `index-rules.txt`. Never modify it while testing; work on a copy.
-- Folders under `data/files` may be symlinks into other repositories. Never write into them.
+- Two trees, shown merged: `data/managed` is the library's own (it writes and deletes there);
+  `data/unmanaged` holds symlinks into other repositories. Never write into it. An item's file
+  is its `tree` plus `file_path`; the same path in both trees is two items. Index rules apply to
+  the path alone.
+- Links are `.link` files (front matter, then the URL); their page text is stored in the
+  database and fetched again only when the URL changes or on Re-index.
 - Text files are stored as pointers: chunks are character ranges into the files, and the
   database keeps only previews, hashes, vectors and a contentless FTS5 index. Only text with no
   file (link pages, image descriptions) is stored.

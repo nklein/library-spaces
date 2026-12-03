@@ -4,9 +4,10 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { config } from './config';
 import { locateFileSync, paths } from './paths';
-import type { Item, ItemKind } from '#lib/types.ts';
+import type { Item, ItemKind, Tree } from '#lib/types.ts';
 
-for (const dir of [paths.files, paths.failures]) mkdirSync(dir, { recursive: true });
+// data/managed and data/unmanaged are made at startup, after data/files moves (see splitTrees).
+mkdirSync(paths.failures, { recursive: true });
 
 export const db = new Database(join(config.dataDir, 'library.db'));
 db.pragma('journal_mode = WAL');
@@ -20,7 +21,7 @@ db.exec(`
 		title      TEXT NOT NULL,
 		source     TEXT,          -- original URL, if any
 		mime       TEXT,
-		file_path  TEXT,          -- path relative to data/files (may be a symlink or under one)
+		file_path  TEXT,          -- path relative to its tree (see the tree column)
 		content    TEXT NOT NULL, -- text that has no file: link pages, image descriptions ('' for text files)
 		tags       TEXT NOT NULL DEFAULT '', -- unused: item tags are in item_tags
 		created_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -97,6 +98,8 @@ if (!itemColumns.has('file_size')) db.exec(`ALTER TABLE items ADD COLUMN file_si
 if (!itemColumns.has('file_mtime')) db.exec(`ALTER TABLE items ADD COLUMN file_mtime REAL`);
 // A Markdown file's cover image (see Item.cover in types.ts).
 if (!itemColumns.has('cover')) db.exec(`ALTER TABLE items ADD COLUMN cover TEXT`);
+// Which tree its file is in: data/managed or data/unmanaged (see paths.ts).
+if (!itemColumns.has('tree')) db.exec(`ALTER TABLE items ADD COLUMN tree TEXT`);
 const chunkColumns = new Set(
 	(db.prepare(`PRAGMA table_info(chunks)`).all() as { name: string }[]).map((c) => c.name)
 );
@@ -123,11 +126,17 @@ db.exec(`
 	END;
 `);
 
-// A file's path identifies its item: dropping a file at the same path again re-indexes that item.
-db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS items_file_path ON items(file_path) WHERE file_path IS NOT NULL`);
+// A file's tree and path identify its item: dropping a file at the same place again re-indexes
+// that item. The same path in both trees is two items.
+db.exec(`
+	DROP INDEX IF EXISTS items_file_path;
+	CREATE UNIQUE INDEX IF NOT EXISTS items_tree_path ON items(coalesce(tree, 'managed'), file_path) WHERE file_path IS NOT NULL;
+`);
 
-export function getItemByPath(filePath: string): Item | undefined {
-	return db.prepare(`SELECT * FROM items WHERE file_path = ?`).get(filePath) as Item | undefined;
+export function getItemByPath(tree: Tree, filePath: string): Item | undefined {
+	return db.prepare(`SELECT * FROM items WHERE coalesce(tree, 'managed') = ? AND file_path = ?`).get(tree, filePath) as
+		| Item
+		| undefined;
 }
 
 export function getMeta(key: string): string | undefined {
@@ -189,7 +198,7 @@ export function hasVectorTable() {
 
 export function listItems(kind?: ItemKind): Item[] {
 	// `content` here is only the preview; getItem has the stored text, if any.
-	const sql = `SELECT id, kind, title, source, mime, file_path, folder, cover,
+	const sql = `SELECT id, kind, title, source, mime, file_path, tree, folder, cover,
 		coalesce(preview, substr(content, 1, 400)) AS content, created_at
 		FROM items WHERE removed_at IS NULL ${kind ? 'AND kind = ?' : ''} ORDER BY created_at DESC, id DESC`;
 	const items = (kind ? db.prepare(sql).all(kind) : db.prepare(sql).all()) as Item[];
@@ -237,7 +246,7 @@ export const allItemTags = () =>
  * as they were if the files do.
  */
 export function listShownItems(kind?: ItemKind): Item[] {
-	return listItems(kind).filter((i) => !i.file_path || locateFileSync(i.file_path) !== null);
+	return listItems(kind).filter((i) => !i.file_path || locateFileSync(i) !== null);
 }
 
 /** Items per kind, among those given. */

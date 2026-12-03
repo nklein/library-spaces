@@ -1,5 +1,5 @@
 import { fail } from '@sveltejs/kit';
-import { unlink } from 'node:fs/promises';
+import { lstat, unlink } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { db, deleteItem, getItem, getItemByPath, listRemovedItems } from '#lib/server/db.ts';
 import { reconcileNow, restoreRemoved, syncStatus } from '#lib/server/sync.ts';
@@ -14,9 +14,19 @@ import {
 	unexcludeExactPath
 } from '#lib/server/rules.ts';
 import { dropFolder, folderOwned, removedFolders, restoreFolder } from '#lib/server/folders.ts';
-import { ownedFile } from '#lib/server/paths.ts';
+import { ownedFile, paths, shownPath, TREES, within } from '#lib/server/paths.ts';
+import type { Tree } from '#lib/types.ts';
 import { dropThumbnails } from '#lib/server/thumbs.ts';
 import type { Actions, PageServerLoad } from './$types';
+
+/** The tree a path is in (data/managed first), for removal rules from before items were kept. */
+async function treeOf(path: string): Promise<Tree | null> {
+	for (const tree of TREES) if (await lstat(within(paths[tree], path)).catch(() => null)) return tree;
+	return null;
+}
+
+/** An item at `path` in either tree. */
+const itemAt = (path: string) => TREES.map((t) => getItemByPath(t, path)).find(Boolean);
 
 /**
  * What "Remove from library" took out: removed items (kept, so they come back to their places
@@ -44,27 +54,31 @@ async function removedList() {
 			id: i.id as number | null,
 			path: i.file_path,
 			title: i.title,
-			where: i.file_path ? `data/files/${i.file_path}` : (i.source ?? ''),
+			where: i.file_path ? shownPath(i.tree, i.file_path) : (i.source ?? ''),
 			date: i.removed_at?.slice(0, 10) ?? '',
-			kept: true
+			kept: true,
+			// Owned: the library holds all of it (a file in data/managed, or an old link with no
+			// file), so the button is Delete. A file in data/unmanaged gets Forget.
+			owned: !i.file_path || !!ownedFile(i)
 		}));
-	const older = removedPaths()
-		.filter((r) => !getItemByPath(r.path))
-		.map((r) => ({
-			key: `path:${r.path}`,
-			id: null as number | null,
-			path: r.path as string | null,
-			title: basename(r.path),
-			where: `data/files/${r.path}`,
-			date: r.date,
-			kept: false
-		}));
-	// Owned: the library holds all of it (a link, or a file of its own), so the button is Delete.
-	// Only a file in a linked folder gets Forget (see ownedFile).
-	const rest = await Promise.all(
-		[...kept, ...older].map(async (r) => ({ ...r, owned: !r.path || (await ownedFile(r.path)) !== null }))
+	const older = await Promise.all(
+		removedPaths()
+			.filter((r) => !itemAt(r.path))
+			.map(async (r) => {
+				const tree = await treeOf(r.path);
+				return {
+					key: `path:${r.path}`,
+					id: null as number | null,
+					path: r.path as string | null,
+					title: basename(r.path),
+					where: shownPath(tree, r.path),
+					date: r.date,
+					kept: false,
+					owned: tree !== 'unmanaged'
+				};
+			})
 	);
-	return [...folders, ...rest];
+	return [...folders, ...kept, ...older];
 }
 
 export const load: PageServerLoad = async () => ({
@@ -140,14 +154,14 @@ export const actions: Actions = {
 			itemId = item.id;
 		} else {
 			await reconcileNow(); // indexes newly included files, this one among them
-			itemId = getItemByPath(path!)?.id;
+			itemId = itemAt(path!)?.id;
 			if (itemId === undefined) return failed("It's included again but couldn't be indexed; see the Add page.");
 		}
 		return { action: 'restore' as const, key, restored: item?.title ?? basename(path!), href: `/item/${itemId}/` };
 	},
 	/**
 	 * Drop a removed item for good: its row goes, and with it its cards, arrows and folder. A file
-	 * the library owns is deleted, and then its exclude rule too. A file in a linked folder (another
+	 * in data/managed is deleted, and then its exclude rule too. A file in data/unmanaged (another
 	 * repository) is never touched: its rule stays so it isn't indexed again, and only the rule's
 	 * comment changes, which takes it off this list.
 	 */
@@ -164,10 +178,12 @@ export const actions: Actions = {
 		if (!item && !path) return fail(400, { action: 'forget' as const, key, error: 'Nothing to forget.' });
 		let deleted = !path; // a link has no file: it's all in the library
 		if (path) {
-			const abs = await ownedFile(path);
+			const abs = item ? ownedFile(item) : (await treeOf(path)) === 'managed' ? within(paths.managed, path) : null;
 			if (abs) {
 				try {
-					await unlink(abs);
+					await unlink(abs).catch((e) => {
+						if (e.code !== 'ENOENT') throw e; // already gone is as good
+					});
 					deleted = true;
 				} catch (e) {
 					return fail(500, { action: 'forget' as const, key, error: `Couldn't delete the file: ${(e as Error).message}` });

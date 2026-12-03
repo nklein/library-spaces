@@ -1,7 +1,11 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, join, relative, resolve, sep } from 'node:path';
+import type { Tree } from '#lib/types.ts';
+import { config } from './config';
 import { db, getMeta, setItemTags, setMeta } from './db';
 import { decodeText, detectKind, frontMatterFields, PREVIEW_CHARS, sha256, type Range } from './ingest';
-import { locateFileSync } from './paths';
+import { fetchUrl, linkFileName, linkFileText, pageIcon } from './links';
+import { locateFileSync, paths, within } from './paths';
 
 /**
  * Text files used to be stored whole in the database: once in items.content and again, in pieces,
@@ -27,10 +31,10 @@ export function migrateStorage() {
 
 	const items = db
 		.prepare(
-			`SELECT id, file_path, sha256 FROM items
-			 WHERE file_path IS NOT NULL AND kind NOT IN ('image', 'pdf') AND content != ''`
+			`SELECT id, file_path, tree, sha256 FROM items
+			 WHERE file_path IS NOT NULL AND kind NOT IN ('image', 'pdf', 'link') AND content != ''`
 		)
-		.all() as { id: number; file_path: string; sha256: string | null }[];
+		.all() as { id: number; file_path: string; tree: Tree | null; sha256: string | null }[];
 	if (!items.length) return;
 
 	const chunksOf = db.prepare(`SELECT id, text FROM chunks WHERE item_id = ? ORDER BY ord`);
@@ -39,7 +43,7 @@ export function migrateStorage() {
 
 	let converted = 0;
 	for (const item of items) {
-		const abs = locateFileSync(item.file_path);
+		const abs = locateFileSync(item);
 		if (!abs) continue;
 		const bytes = new Uint8Array(readFileSync(abs));
 		if (sha256(bytes) !== item.sha256) continue;
@@ -91,16 +95,17 @@ export function buildKeywordIndex() {
 	if (getMeta('keyword_index') === '1') return;
 	const chunks = db
 		.prepare(
-			`SELECT c.id, c.text, c.start, c.end, i.file_path FROM chunks c JOIN items i ON i.id = c.item_id`
+			`SELECT c.id, c.text, c.start, c.end, i.file_path, i.tree FROM chunks c JOIN items i ON i.id = c.item_id`
 		)
-		.all() as { id: number; text: string; start: number | null; end: number | null; file_path: string | null }[];
+		.all() as { id: number; text: string; start: number | null; end: number | null; file_path: string | null; tree: Tree | null }[];
 	const texts = new Map<string, string | null>();
-	const fileText = (rel: string) => {
-		if (!texts.has(rel)) {
-			const abs = locateFileSync(rel);
-			texts.set(rel, abs ? decodeText(new Uint8Array(readFileSync(abs))) : null);
+	const fileText = (tree: Tree | null, rel: string) => {
+		const key = `${tree}/${rel}`;
+		if (!texts.has(key)) {
+			const abs = locateFileSync({ tree, file_path: rel });
+			texts.set(key, abs ? decodeText(new Uint8Array(readFileSync(abs))) : null);
 		}
-		return texts.get(rel);
+		return texts.get(key);
 	};
 	const insert = db.prepare(`INSERT INTO chunks_fts (rowid, text) VALUES (?, ?)`);
 	let missing = 0;
@@ -109,7 +114,7 @@ export function buildKeywordIndex() {
 		for (const c of chunks) {
 			let text = c.text;
 			if (c.start !== null && c.end !== null && c.file_path) {
-				const file = fileText(c.file_path);
+				const file = fileText(c.tree, c.file_path);
 				if (file === null || file === undefined) {
 					missing++;
 					continue;
@@ -156,12 +161,12 @@ export function updateTextKinds() {
 export function applyFrontMatter() {
 	if (getMeta('frontmatter_v4')) return;
 	const rows = db
-		.prepare(`SELECT id, file_path FROM items WHERE kind = 'markdown' AND file_path IS NOT NULL AND removed_at IS NULL`)
-		.all() as { id: number; file_path: string }[];
+		.prepare(`SELECT id, file_path, tree FROM items WHERE kind = 'markdown' AND file_path IS NOT NULL AND removed_at IS NULL`)
+		.all() as { id: number; file_path: string; tree: Tree | null }[];
 	const set = db.prepare(`UPDATE items SET title = ?, cover = ?, preview = coalesce(?, preview) WHERE id = ?`);
 	let n = 0;
 	for (const r of rows) {
-		const abs = locateFileSync(r.file_path);
+		const abs = locateFileSync(r);
 		if (!abs) continue;
 		const text = readFileSync(abs, 'utf8');
 		if (!text.startsWith('---') && !text.startsWith('\uFEFF---')) continue;
@@ -172,4 +177,145 @@ export function applyFrontMatter() {
 	}
 	setMeta('frontmatter_v4', '1');
 	if (n) console.log(`[migrate] front matter applied to ${n} Markdown item${n === 1 ? '' : 's'}`);
+}
+
+// ---- data/files becomes data/managed and data/unmanaged ----
+
+/** Paths of the symlinks under `root`, not looking inside them. */
+function symlinksIn(root: string): string[] {
+	const out: string[] = [];
+	const visit = (dir: string) => {
+		for (const e of readdirSync(dir, { withFileTypes: true })) {
+			const abs = join(dir, e.name);
+			if (e.isSymbolicLink()) out.push(relative(root, abs).split(sep).join('/'));
+			else if (e.isDirectory()) visit(abs);
+		}
+	};
+	visit(root);
+	return out;
+}
+
+/** Remove `dir` and the folders above it (up to `root`) while they're empty. */
+function pruneEmpty(dir: string, root: string) {
+	while (dir !== root && dir.startsWith(root + sep)) {
+		const names = readdirSync(dir).filter((n) => n !== '.DS_Store');
+		if (names.length) return;
+		rmSync(dir, { recursive: true }); // empty but for .DS_Store
+		dir = dirname(dir);
+	}
+}
+
+/**
+ * Everything used to be in data/files, files of the library's own and symlinks into other
+ * repositories alike, and links had no files. Now (once):
+ *
+ * - data/files becomes data/managed;
+ * - each symlink in it moves to the same path in data/unmanaged (with the folders it was in), and
+ *   its items, link-check times and failure notes go along;
+ * - each link becomes a .link file in data/managed, at its folder's path, keeping its item.
+ *
+ * Runs at startup before anything watches the files.
+ */
+export async function splitTrees() {
+	const root = resolve(config.dataDir);
+	const old = join(root, 'files');
+	if (existsSync(old)) {
+		if (existsSync(paths.managed)) console.warn('[migrate] both data/files and data/managed exist; data/files is left alone');
+		else {
+			renameSync(old, paths.managed);
+			console.log('[migrate] data/files is now data/managed');
+		}
+	}
+	mkdirSync(paths.managed, { recursive: true });
+	mkdirSync(paths.unmanaged, { recursive: true });
+	if (getMeta('trees_v1')) return;
+
+	db.exec(`UPDATE items SET tree = 'managed' WHERE file_path IS NOT NULL AND tree IS NULL`);
+	const moved: string[] = [];
+	const toUnmanaged = db.prepare(
+		`UPDATE items SET tree = 'unmanaged' WHERE tree = 'managed' AND (file_path = ? OR substr(file_path, 1, ?) = ?)`
+	);
+	for (const rel of symlinksIn(paths.managed)) {
+		const from = within(paths.managed, rel);
+		const to = within(paths.unmanaged, rel);
+		if (lstatSync(to, { throwIfNoEntry: false })) {
+			console.warn(`[migrate] data/managed/${rel} not moved: data/unmanaged/${rel} already exists`);
+			continue;
+		}
+		mkdirSync(dirname(to), { recursive: true });
+		renameSync(from, to);
+		toUnmanaged.run(rel, rel.length + 1, `${rel}/`);
+		moved.push(rel);
+		pruneEmpty(dirname(from), paths.managed);
+		console.log(`[migrate] moved the symlink data/managed/${rel} to data/unmanaged/${rel}`);
+	}
+	const underMoved = (rel: string) => moved.some((l) => rel === l || rel.startsWith(`${l}/`));
+
+	// When each linked folder was last looked inside.
+	for (const { key, value } of db.prepare(`SELECT key, value FROM meta WHERE key LIKE 'link_checked:%'`).all() as {
+		key: string;
+		value: string;
+	}[]) {
+		const rel = key.slice('link_checked:'.length);
+		if (rel.startsWith('managed:') || rel.startsWith('unmanaged:')) continue;
+		db.prepare(`DELETE FROM meta WHERE key = ?`).run(key);
+		setMeta(`link_checked:${underMoved(rel) ? 'unmanaged' : 'managed'}:${rel}`, value);
+	}
+
+	// Failure notes: data/failures/<path>.error becomes data/failures/<tree>/<path>.error.
+	const notes = readdirSync(paths.failures, { recursive: true, withFileTypes: true })
+		.filter((e) => e.isFile() && e.name.endsWith('.error'))
+		.map((e) => relative(paths.failures, join(e.parentPath, e.name)).split(sep).join('/'))
+		.filter((n) => !n.startsWith('managed/') && !n.startsWith('unmanaged/'));
+	for (const note of notes) {
+		const tree = underMoved(note.slice(0, -'.error'.length)) ? 'unmanaged' : 'managed';
+		const to = within(paths.failures, `${tree}/${note}`);
+		mkdirSync(dirname(to), { recursive: true });
+		renameSync(within(paths.failures, note), to);
+		pruneEmpty(dirname(within(paths.failures, note)), paths.failures);
+	}
+
+	// Folders left empty in data/failures.
+	for (const e of readdirSync(paths.failures, { withFileTypes: true }))
+		if (e.isDirectory() && e.name !== 'managed' && e.name !== 'unmanaged') {
+			const dir = join(paths.failures, e.name);
+			if (!readdirSync(dir, { recursive: true, withFileTypes: true }).some((f) => f.isFile() && f.name !== '.DS_Store'))
+				rmSync(dir, { recursive: true });
+		}
+
+	await writeLinkFiles();
+	setMeta('trees_v1', new Date().toISOString());
+}
+
+/**
+ * Each link (that isn't removed) gets a .link file in data/managed, in the folder it's shown in,
+ * and becomes that file's item: same id, so its places on spaces stay. Its page is fetched once
+ * more, only to find its icon for the cover; the text indexed before is kept.
+ */
+async function writeLinkFiles() {
+	const links = db
+		.prepare(`SELECT id, title, source, folder FROM items WHERE kind = 'link' AND file_path IS NULL AND removed_at IS NULL AND source LIKE 'http%'`)
+		.all() as { id: number; title: string; source: string; folder: string | null }[];
+	for (const link of links) {
+		const folder = link.folder ?? '';
+		const fetched = await fetchUrl(link.source);
+		const page = 'why' in fetched ? null : fetched;
+		const html = page && /html/i.test(page.type) ? new TextDecoder().decode(page.bytes) : '';
+		const cover = page && html ? pageIcon(html, page.finalUrl) : null;
+		const base = linkFileName(link.source);
+		let name = base;
+		for (let n = 2; existsSync(within(paths.managed, folder ? `${folder}/${name}` : name)); n++)
+			name = base.replace(/\.link$/, ` ${n}.link`);
+		const rel = folder ? `${folder}/${name}` : name;
+		const abs = within(paths.managed, rel);
+		const text = linkFileText(link.source, { title: link.title !== link.source ? link.title : undefined, cover });
+		mkdirSync(dirname(abs), { recursive: true });
+		writeFileSync(abs, text);
+		const st = statSync(abs);
+		db.prepare(
+			`UPDATE items SET file_path = ?, tree = 'managed', folder = NULL, cover = ?, sha256 = ?, file_size = ?, file_mtime = ?
+			 WHERE id = ?`
+		).run(rel, cover, sha256(new TextEncoder().encode(text)), st.size, st.mtimeMs, link.id);
+		console.log(`[migrate] link ${link.id} is now data/managed/${rel}${cover ? '' : ' (no icon found for a cover)'}`);
+	}
 }

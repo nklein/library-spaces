@@ -1,10 +1,11 @@
 import { error, fail, redirect } from '@sveltejs/kit';
 import { allFolders, cleanFolder, folderOf, folderPathOf } from '#lib/browse.ts';
-import { allItemTags, db, getItem, itemTags, listShownItems, setItemFolder, setItemTags, softRemoveItem } from '#lib/server/db.ts';
+import { allItemTags, getItem, itemTags, listShownItems, setItemFolder, setItemTags, softRemoveItem } from '#lib/server/db.ts';
 import { listSpaces } from '#lib/server/spaces.ts';
 import { cleanTags } from '#lib/tags.ts';
-import { indexFile, ingestLink, readItemFile } from '#lib/server/ingest.ts';
-import { locateFile } from '#lib/server/paths.ts';
+import { readItemFile } from '#lib/server/ingest.ts';
+import { locateFile, shownPath } from '#lib/server/paths.ts';
+import { reindexItem } from '#lib/server/sync.ts';
 import { highlight, renderItem } from '#lib/server/render.ts';
 import { excludeExactPath } from '#lib/server/rules.ts';
 import type { FileStatus } from '#lib/types.ts';
@@ -47,22 +48,22 @@ export const load: PageServerLoad = async ({ params, url }) => {
 	let file: { status: FileStatus; location: string } | null = null;
 	let svgSource: string | null = null;
 	if (item.file_path) {
-		const found = await locateFile(item.file_path);
-		const read = found ? await readItemFile(item.file_path, item.sha256) : null;
+		const found = await locateFile(item);
+		const read = found ? await readItemFile(item, item.sha256) : null;
 		file = {
 			status: read ? (read.current ? 'current' : 'changed') : 'missing',
-			location: found?.display ?? `data/files/${item.file_path}`
+			location: found?.display ?? shownPath(item.tree, item.file_path)
 		};
 		// Text files are shown as they are now; images keep their indexed description, PDFs their
-		// extracted text.
-		if (item.kind !== 'image' && item.kind !== 'pdf') item.content = read?.text ?? '';
+		// extracted text, links their page's text.
+		if (item.kind !== 'image' && item.kind !== 'pdf' && item.kind !== 'link') item.content = read?.text ?? '';
 		// SVGs can be shown as an image or as their (highlighted) source.
 		else if (item.file_path.toLowerCase().endsWith('.svg') && read) svgSource = await highlight(read.text, 'xml');
 	}
-	// Links and notes can be shown in any folder (their files, if any, stay where they are).
-	const movable = !item.file_path || item.file_path.startsWith('notes/');
+	// Notes can be shown in any folder (their files stay in notes/).
+	const movable = item.kind !== 'link' && (!item.file_path || (item.tree === 'managed' && item.file_path.startsWith('notes/')));
 	// A link's page is shown in a frame, unless the site refuses (checked while the page streams in).
-	const page = item.kind === 'link' && !item.file_path && item.source?.startsWith('http') ? item.source : null;
+	const page = item.kind === 'link' && item.source?.startsWith('http') ? item.source : null;
 	return {
 		item,
 		page: page && {
@@ -96,35 +97,23 @@ export const actions: Actions = {
 			return fail(400, { error: e instanceof Error ? e.message : String(e) });
 		}
 	},
-	/** Show a link or note in another folder; blank puts it back in its default place. */
+	/** Show a note in another folder; blank puts it back in notes/. */
 	folder: async ({ params, request }) => {
 		const item = getItem(Number(params.id));
 		if (!item) return fail(404, { error: 'Not found.' });
-		if (item.file_path && !item.file_path.startsWith('notes/'))
-			return fail(400, { error: 'Files appear where they are in data/files.' });
+		if (item.kind === 'link' || (item.file_path && !(item.tree === 'managed' && item.file_path.startsWith('notes/'))))
+			return fail(400, { error: 'Files appear where they are; move the file to move it.' });
 		setItemFolder(item.id, cleanFolder(String((await request.formData()).get('folder') ?? '')) || null);
 	},
-	/** Name a link (or anything added from a URL) something other than its page's title. */
-	rename: async ({ params, request }) => {
-		const item = getItem(Number(params.id));
-		if (!item?.source?.startsWith('http')) return fail(400, { error: 'Only links can be renamed.' });
-		const title = String((await request.formData()).get('title') ?? '').trim();
-		db.prepare(`UPDATE items SET title = ? WHERE id = ?`).run(title || item.source, item.id);
-	},
 	/**
-	 * Fetch a link's page again and re-index it into the same item. Its name is kept (unless it
-	 * was never fetched and is still just the URL). An indexed link whose page can't be fetched now
-	 * keeps its text.
+	 * Fetch a link's page again and re-index its text. An indexed link whose page can't be
+	 * fetched now keeps its text.
 	 */
 	refetch: async ({ params }) => {
 		const item = getItem(Number(params.id));
-		if (item?.kind !== 'link' || item.file_path || !item.source) return fail(400, { error: 'Nothing to fetch again.' });
+		if (item?.kind !== 'link' || !item.file_path) return fail(400, { error: 'Nothing to fetch again.' });
 		try {
-			await ingestLink(item.source, {
-				title: item.title !== item.source ? item.title : undefined,
-				replaceId: item.id,
-				keep: !item.unindexed
-			});
+			await reindexItem(item, true);
 		} catch (e) {
 			return fail(500, { error: e instanceof Error ? e.message : String(e) });
 		}
@@ -132,17 +121,15 @@ export const actions: Actions = {
 	reindex: async ({ params }) => {
 		const item = getItem(Number(params.id));
 		if (!item?.file_path) return fail(400, { error: 'This item has no file.' });
-		const found = await locateFile(item.file_path);
-		if (!found) return fail(404, { error: `data/files/${item.file_path} is missing.` });
 		try {
-			await indexFile(item.file_path, found.abs);
+			await reindexItem(item);
 		} catch (e) {
 			return fail(500, { error: e instanceof Error ? e.message : String(e) });
 		}
 	},
 	/**
 	 * Removes the item from the library: out of the index and hidden, but kept (with its places on
-	 * spaces and its folder) so it can be restored from the Rules page. Its file in data/files is
+	 * spaces and its folder) so it can be restored from the Rules page. Its file is
 	 * left alone; an exact-path exclude rule keeps re-applying the rules from bringing it back.
 	 */
 	delete: async ({ params }) => {

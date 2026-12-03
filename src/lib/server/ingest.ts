@@ -1,15 +1,16 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { Resvg } from '@resvg/resvg-js';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { basename, dirname, extname } from 'node:path';
+import { readFile } from 'node:fs/promises';
+import { basename, extname } from 'node:path';
 import { promisify } from 'node:util';
-import { checkEmbedModel, db, ensureVectorTable, getItemByPath, setItemTags } from './db';
+import { checkEmbedModel, db, ensureVectorTable, getItemByPath, hasVectorTable, setItemTags } from './db';
 import { describeImage, embed } from './ollama';
-import { locateFile, paths, within } from './paths';
-import type { ItemKind } from '#lib/types.ts';
+import { locateFile, type FileRef } from './paths';
+import type { Item, ItemKind, Tree } from '#lib/types.ts';
 import { cleanTags } from '#lib/tags.ts';
 import { coverPath, frontSnippet, frontText, parseFrontMatter } from './frontmatter';
+import { fetchUrl, htmlToText, LINK_EXT, parseLinkFile, type Fetched } from './links';
 
 /** A problem with the file itself; retrying won't help, so it goes to data/failures. */
 export class UnsupportedFileError extends Error {}
@@ -32,6 +33,7 @@ const PDF_MIME = 'application/pdf';
 
 export function detectKind(filename: string, mime = ''): ItemKind {
 	const ext = extname(filename).toLowerCase();
+	if (ext === LINK_EXT) return 'link';
 	if (mime.startsWith('image/') || ext in IMAGE_MIME || ext === '.svg') return 'image';
 	if (ext === '.pdf' || mime === PDF_MIME) return 'pdf';
 	if (ext === '.tex' || ext === '.sty' || ext === '.bib') return 'latex';
@@ -93,6 +95,7 @@ interface NewItem {
 	source?: string;
 	mime?: string;
 	filePath?: string;
+	tree?: Tree;
 	sha256?: string;
 	tags?: string;
 	/** What cards show, if not the start of `content` (e.g. Markdown front matter tidied). */
@@ -118,7 +121,7 @@ export async function addItem(item: NewItem, replaceId?: number): Promise<number
 
 	const fields = [
 		item.kind, item.title, item.source ?? null, item.mime ?? null, item.filePath ?? null,
-		item.fromFile ? '' : item.content, item.sha256 ?? null,
+		item.filePath ? (item.tree ?? 'managed') : null, item.fromFile ? '' : item.content, item.sha256 ?? null,
 		(item.preview ?? item.content.slice(0, PREVIEW_CHARS)).replace(/\f/g, ''), item.cover ?? null
 	];
 	const insertChunk = db.prepare(
@@ -135,7 +138,7 @@ export async function addItem(item: NewItem, replaceId?: number): Promise<number
 			).run(replaceId);
 			db.prepare(`DELETE FROM chunks WHERE item_id = ?`).run(replaceId);
 			db.prepare(
-				`UPDATE items SET kind = ?, title = ?, source = ?, mime = ?, file_path = ?, content = ?,
+				`UPDATE items SET kind = ?, title = ?, source = ?, mime = ?, file_path = ?, tree = ?, content = ?,
 				 sha256 = ?, preview = ?, cover = ?, indexed_at = datetime('now'), removed_at = NULL, unindexed = NULL
 				 WHERE id = ?`
 			).run(...fields, replaceId);
@@ -143,8 +146,8 @@ export async function addItem(item: NewItem, replaceId?: number): Promise<number
 		} else {
 			itemId = Number(
 				db.prepare(
-					`INSERT INTO items (kind, title, source, mime, file_path, content, sha256, preview, cover, tags, indexed_at)
-					 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))`
+					`INSERT INTO items (kind, title, source, mime, file_path, tree, content, sha256, preview, cover, tags, indexed_at)
+					 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))`
 				).run(...fields, item.tags ?? '').lastInsertRowid
 			);
 		}
@@ -208,20 +211,27 @@ export interface IndexResult {
 }
 
 /**
- * Index the file at `absPath` as the item for `relPath` (its path under data/files once moved).
- * Re-indexes the existing item for that path if the content changed; skips it if not.
+ * Index the file at `absPath` as the item for `rel` in `tree` (where it will be, if it's being
+ * moved there). Re-indexes the existing item for that place if the content changed; skips it if
+ * not. `replaceId`: the item to index it into when it has none yet. `refetch`: for a .link file,
+ * fetch its page again even if the URL hasn't changed.
  */
-/** `replaceId`: the item to index it into when it has none yet (a link fetched again). */
-export async function indexFile(relPath: string, absPath: string, replaceId?: number): Promise<IndexResult> {
+export async function indexFile(
+	tree: Tree,
+	rel: string,
+	absPath: string,
+	{ replaceId, refetch = false }: { replaceId?: number; refetch?: boolean } = {}
+): Promise<IndexResult> {
 	checkEmbedModel(); // fail before describing an image
 	const bytes = new Uint8Array(await readFile(absPath));
 	const hash = sha256(bytes);
-	const existing = getItemByPath(relPath);
-	if (existing?.sha256 === hash) return { itemId: existing.id, changed: false };
+	const existing = getItemByPath(tree, rel);
+	if (existing?.sha256 === hash && !refetch) return { itemId: existing.id, changed: false };
 
-	const title = basename(relPath);
+	const title = basename(rel);
 	const kind = detectKind(title);
 	const ext = extname(title).toLowerCase();
+	if (kind === 'link') return { itemId: await indexLinkFile(tree, rel, bytes, hash, existing, replaceId, refetch), changed: true };
 	let content: string;
 	if (ext === '.svg') {
 		content = await describeSvg(bytes);
@@ -243,7 +253,7 @@ export async function indexFile(relPath: string, absPath: string, replaceId?: nu
 	const itemId = await addItem(
 		{
 			kind, title, content, fromFile: kind !== 'image' && kind !== 'pdf', paged: kind === 'pdf',
-			mime: ext === '.svg' ? SVG_MIME : kind === 'pdf' ? PDF_MIME : IMAGE_MIME[ext], filePath: relPath,
+			mime: ext === '.svg' ? SVG_MIME : kind === 'pdf' ? PDF_MIME : IMAGE_MIME[ext], filePath: rel, tree,
 			sha256: hash,
 			fileTags: [],
 			...(kind === 'markdown' ? frontMatterFields(content, title) : {})
@@ -251,6 +261,97 @@ export async function indexFile(relPath: string, absPath: string, replaceId?: nu
 		existing?.id ?? replaceId
 	);
 	return { itemId, changed: true };
+}
+
+/** A .link file as its item: where it is and what its front matter says. */
+export interface LinkFields {
+	tree: Tree;
+	rel: string;
+	sha256: string;
+	title?: string;
+	cover: string | null;
+	fileTags: string[];
+}
+
+/**
+ * Index a .link file. Its page is fetched only when the URL is new or changed (or with
+ * `refetch`); otherwise only what the front matter says is updated. An indexed link whose page
+ * can't be fetched again keeps its text.
+ */
+async function indexLinkFile(
+	tree: Tree,
+	rel: string,
+	bytes: Uint8Array,
+	hash: string,
+	existing: Item | undefined,
+	replaceId: number | undefined,
+	refetch: boolean
+): Promise<number> {
+	const link = parseLinkFile(decodeText(bytes));
+	if (!link) throw new UnsupportedFileError('A .link file holds front matter (if any), then an http(s) URL.');
+	const fields: LinkFields = { tree, rel, sha256: hash, title: link.title, cover: link.cover, fileTags: link.tags };
+	const samePage = existing?.source === link.url;
+	if (existing && samePage && !refetch) {
+		// Back from being removed: its chunks went, its text is still here.
+		if (existing.removed_at && !existing.unindexed && existing.content)
+			return addItem(linkItem(link.url, existing.content, existing.mime, { ...fields, title: fields.title ?? existing.title }), existing.id);
+		updateLinkFields(existing.id, fields, existing.title);
+		return existing.id;
+	}
+	const fetched = await fetchUrl(link.url);
+	if ('why' in fetched && existing && samePage && !existing.unindexed && !existing.removed_at)
+		throw new Error(`Couldn't fetch the page: ${fetched.why}. The text indexed before is kept.`);
+	return indexFetchedLink(link.url, fetched, fields, existing?.id ?? replaceId);
+}
+
+const linkItem = (url: string, text: string, mime: string | null, f: LinkFields): NewItem => ({
+	kind: 'link', title: f.title || url, content: text || url, source: url, mime: mime ?? undefined,
+	filePath: f.rel, tree: f.tree, sha256: f.sha256, cover: f.cover, fileTags: f.fileTags
+});
+
+/** Only the front matter changed (same URL): no fetching, no re-embedding. */
+function updateLinkFields(id: number, f: LinkFields, oldTitle: string) {
+	db.prepare(
+		`UPDATE items SET kind = 'link', title = ?, cover = ?, sha256 = ?, file_path = ?, tree = ?, removed_at = NULL WHERE id = ?`
+	).run(f.title || oldTitle, f.cover, f.sha256, f.rel, f.tree, id);
+	setItemTags(id, f.fileTags, true);
+}
+
+/**
+ * The item for a link from its fetched page. A page that can't be fetched (it needs a password,
+ * the site is down) or isn't text still makes an item, so it can have a card, but with nothing
+ * in the index; its preview (what cards show) says why, and Re-index tries again.
+ */
+export async function indexFetchedLink(url: string, fetched: Fetched, f: LinkFields, replaceId?: number): Promise<number> {
+	if ('why' in fetched) return unindexedLink(url, fetched.why, f, replaceId);
+	const { type, bytes } = fetched;
+	if (type && !/^text\/|html|xml|json/i.test(type)) return unindexedLink(url, `not a web page (${type})`, f, replaceId);
+	const body = decodeText(bytes);
+	const page = /html/i.test(type) ? htmlToText(body) : { title: '', text: body };
+	return addItem(linkItem(url, page.text, type, { ...f, title: f.title || page.title }), replaceId);
+}
+
+function unindexedLink(url: string, why: string, f: LinkFields, replaceId?: number): number {
+	const fields = [f.title || url, url, f.rel, f.tree, f.sha256, `Not indexed: ${why}`, f.cover, why];
+	const id = db.transaction(() => {
+		if (replaceId === undefined)
+			return Number(
+				db.prepare(
+					`INSERT INTO items (kind, title, source, file_path, tree, sha256, content, preview, cover, unindexed, tags, indexed_at)
+					 VALUES ('link', ?, ?, ?, ?, ?, '', ?, ?, ?, '', datetime('now'))`
+				).run(...fields).lastInsertRowid
+			);
+		if (hasVectorTable())
+			db.prepare(`DELETE FROM vec_chunks WHERE chunk_id IN (SELECT id FROM chunks WHERE item_id = ?)`).run(replaceId);
+		db.prepare(`DELETE FROM chunks WHERE item_id = ?`).run(replaceId);
+		db.prepare(
+			`UPDATE items SET kind = 'link', title = ?, source = ?, file_path = ?, tree = ?, sha256 = ?, content = '',
+			 preview = ?, cover = ?, unindexed = ?, removed_at = NULL, indexed_at = datetime('now') WHERE id = ?`
+		).run(...fields, replaceId);
+		return replaceId;
+	})();
+	setItemTags(id, f.fileTags, true);
+	return id;
 }
 
 /**
@@ -323,10 +424,10 @@ export function decodeText(bytes: Uint8Array): string {
  * file is gone.
  */
 export async function readItemFile(
-	filePath: string,
+	ref: FileRef,
 	indexedHash: string | null
 ): Promise<{ text: string; bytes: Uint8Array; current: boolean } | null> {
-	const found = await locateFile(filePath);
+	const found = await locateFile(ref);
 	if (!found) return null;
 	try {
 		const bytes = new Uint8Array(await readFile(found.abs));
@@ -334,96 +435,4 @@ export async function readItemFile(
 	} catch {
 		return null;
 	}
-}
-
-function htmlToText(html: string): { title: string; text: string } {
-	const title = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1]?.trim() ?? '';
-	const text = html
-		.replace(/<(script|style|noscript|svg)[\s\S]*?<\/\1>/gi, ' ')
-		.replace(/<\/(p|div|li|h[1-6]|br|tr|section|article)>/gi, '\n\n')
-		.replace(/<[^>]+>/g, ' ')
-		.replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<')
-		.replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'")
-		.replace(/[ \t]+/g, ' ')
-		.replace(/\n\s*\n\s*(\n\s*)+/g, '\n\n')
-		.trim();
-	return { title, text };
-}
-
-/**
- * Add a link. `title` is a name to use instead of the page's own title (or the URL).
- * `replaceId` fetches again into that item: a link that couldn't be fetched before.
- * A page that can't be fetched (it needs a password, the site is down) still becomes an item, so
- * it can have a card, but with nothing in the index; see addUnindexedLink. With `keep` (re-indexing
- * a link that is indexed), a page that can't be fetched is an error instead, and the item is left
- * as it was.
- */
-export async function ingestLink(
-	url: string,
-	{ title: name, replaceId, keep }: { title?: string; replaceId?: number; keep?: boolean } = {}
-): Promise<number> {
-	checkEmbedModel();
-	const unfetched = (why: string) => {
-		if (keep) throw new Error(`Couldn't fetch the page: ${why}. The text indexed before is kept.`);
-		return addUnindexedLink(url, name, why, replaceId);
-	};
-	let res: Response;
-	try {
-		res = await fetch(url, { signal: AbortSignal.timeout(15000), redirect: 'follow' });
-	} catch (e) {
-		const err = e as Error & { cause?: { code?: string } };
-		return unfetched(err.name === 'TimeoutError' ? 'timed out' : `couldn't reach it (${err.cause?.code ?? err.message})`);
-	}
-	if (!res.ok) return unfetched(`${res.status} ${res.statusText}`.trim());
-	const type = res.headers.get('content-type') ?? '';
-
-	if (type.startsWith('image/')) {
-		// Downloaded images need a home on disk; keep them under data/files/downloads/.
-		const bytes = new Uint8Array(await res.arrayBuffer());
-		const file = basename(new URL(url).pathname) || 'image';
-		const relPath = `downloads/${Date.now()}-${file}`;
-		const abs = within(paths.files, relPath);
-		await mkdir(dirname(abs), { recursive: true });
-		await writeFile(abs, bytes);
-		const content = await describeImage(bytes);
-		return addItem({
-			kind: 'image', title: name || file, content, source: url, mime: type, filePath: relPath,
-			sha256: sha256(bytes)
-		}, replaceId);
-	}
-
-	if (type.startsWith(PDF_MIME)) {
-		// Like images: saved under data/files/downloads/ and indexed as a file.
-		const bytes = new Uint8Array(await res.arrayBuffer());
-		let file = basename(new URL(url).pathname) || 'document';
-		if (!file.toLowerCase().endsWith('.pdf')) file += '.pdf';
-		const relPath = `downloads/${Date.now()}-${file}`;
-		const abs = within(paths.files, relPath);
-		await mkdir(dirname(abs), { recursive: true });
-		await writeFile(abs, bytes);
-		const { itemId } = await indexFile(relPath, abs, replaceId);
-		db.prepare(`UPDATE items SET source = ?, title = coalesce(?, title) WHERE id = ?`).run(url, name || null, itemId);
-		return itemId;
-	}
-
-	const body = await res.text();
-	const { title, text } = type.includes('html') ? htmlToText(body) : { title: '', text: body };
-	return addItem({ kind: 'link', title: name || title || url, content: text || url, source: url, mime: type }, replaceId);
-}
-
-/**
- * A link whose page couldn't be fetched: an item with no text and nothing in the index, so it can
- * still go on spaces. Its preview (what cards show) says why; fetching it again can fill it in.
- */
-function addUnindexedLink(url: string, title: string | undefined, why: string, replaceId?: number): number {
-	const preview = `Not indexed: ${why}`;
-	if (replaceId !== undefined) {
-		db.prepare(`UPDATE items SET unindexed = ?, preview = ? WHERE id = ?`).run(why, preview, replaceId);
-		return replaceId;
-	}
-	return Number(
-		db.prepare(
-			`INSERT INTO items (kind, title, source, content, preview, tags, unindexed) VALUES ('link', ?, ?, '', ?, '', ?)`
-		).run(title || url, url, preview, why).lastInsertRowid
-	);
 }

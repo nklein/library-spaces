@@ -33,10 +33,11 @@
 
 <h1>Index rules</h1>
 <p class="muted">
-	Decide what gets indexed from <code>data/files</code>. Saved to
+	Decide what gets indexed from <code>data/managed</code> and <code>data/unmanaged</code> (paths are
+	the same in both, as the library shows them). Saved to
 	<code>{data.rules.file}</code>, which you can also edit directly; changes there are picked up
 	within a second. When the rules change, newly excluded items are removed from the index and newly
-	included files in <code>data/files</code> are indexed. Excluded files are never moved or deleted.
+	included files are indexed. Excluded files are never moved or deleted.
 </p>
 
 {#if !data.rules.applied}
@@ -116,8 +117,10 @@
 		<p class="muted small">
 			What "Remove from library" took out. Each file's removal is an exclude rule in the list above;
 			Restore deletes that rule and indexes it again, back on its spaces and in its folder. Delete
-			drops it for good, with its places on spaces, its file and its rule. Files in linked folders
-			(other repositories) are never deleted: Forget drops the item but keeps the file excluded.
+			drops it for good, with its places on spaces, its file and its rule. Files in
+			<code>data/unmanaged</code> (other repositories) are never deleted: Forget drops the item but
+			keeps the file excluded. For a folder with things in both, Forget deletes what's in
+			<code>data/managed</code> and keeps the rest excluded.
 		</p>
 		<ul class="removed-list">
 			{#each data.removed as r (r.key)}

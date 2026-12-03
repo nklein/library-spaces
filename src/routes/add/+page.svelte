@@ -39,10 +39,12 @@
 <section class="card files">
 	<h2>Files</h2>
 	<p class="muted small">
-		Put files, folders, or symlinks to either anywhere in <code>{data.files.dir}</code>. They're indexed
-		as they appear and again when they change; a file moved or renamed there keeps its item (and
-		its places on spaces). Linked folders aren't watched inside: <code>touch -h</code> the link to
-		have one checked. Files that can't be read get a <code>.error</code> note in
+		Put files and folders anywhere in <code>{data.files.dirs[0]}</code>, the library's own, and
+		symlinks to folders or files elsewhere (other repositories) in <code>{data.files.dirs[1]}</code>,
+		which the library never writes to. The two are shown as one: a folder can have things from both.
+		Files are indexed as they appear and again when they change; a file moved or renamed keeps its
+		item (and its places on spaces). Linked folders aren't watched inside: <code>touch -h</code> the
+		link to have one checked. Files that can't be read get a <code>.error</code> note in
 		<code>data/failures/</code>.
 	</p>
 	<p class="small">
@@ -77,7 +79,7 @@
 <div class="forms">
 	<form class="card" method="POST" action="?/files" enctype="multipart/form-data" use:enhance={track('files')}>
 		<h2>Upload files</h2>
-		<p class="muted small">Saved in <code>data/files/</code> and indexed, like files put there by hand.</p>
+		<p class="muted small">Saved in <code>data/managed/</code> and indexed, like files put there by hand.</p>
 		<input type="file" name="files" multiple required />
 		<button disabled={!!busy}>{busy === 'files' ? 'Indexing…' : 'Upload'}</button>
 		{#if form?.form === 'files' && 'error' in form && form.error}<pre class="error">{form.error}</pre>{/if}
@@ -97,13 +99,14 @@
 	<form id="link" class="card" method="POST" action="?/link" use:enhance={track('link')}>
 		<h2>Link</h2>
 		<p class="muted small">
-			The page is fetched and its text indexed. Image URLs are described. A page that can't be
-			fetched (say it needs a password) is added anyway, without its text. Links can be shown in any
-			folder.
+			Saved as a <code>.link</code> file in the folder (in <code>data/managed/</code>): front matter
+			with its name and the page's icon, then the URL. Edit, move or rename it like any file. The
+			page is fetched and its text indexed; one that can't be fetched (say it needs a password) is
+			added anyway, without its text. Images and PDFs are saved as files of their own.
 		</p>
 		<input name="url" type="url" placeholder="https://…" required />
 		<input name="title" placeholder="Name (blank: the page's title)" aria-label="Name" />
-		<input name="folder" value={data.folder} list="folder-suggestions" placeholder="Show in folder (blank: top level)" aria-label="Show in folder" />
+		<input name="folder" value={data.folder} list="folder-suggestions" placeholder="Folder (blank: top level)" aria-label="Folder" />
 		<button disabled={!!busy}>{busy === 'link' ? 'Fetching…' : 'Add link'}</button>
 		{#if form?.form === 'link' && 'error' in form && form.error}<pre class="error">{form.error}</pre>{/if}
 	</form>
@@ -111,7 +114,7 @@
 	<form id="paste" class="card wide" method="POST" action="?/text" use:enhance={track('text')}>
 		<h2>Paste</h2>
 		<p class="muted small">
-			Saved as a file in <code>data/files/notes/</code>, then indexed. It can be shown in any folder;
+			Saved as a file in <code>data/managed/notes/</code>, then indexed. It can be shown in any folder;
 			the file stays put.
 		</p>
 		<div class="row">

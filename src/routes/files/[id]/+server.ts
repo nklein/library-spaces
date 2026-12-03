@@ -1,6 +1,6 @@
 import { error } from '@sveltejs/kit';
 import { getItem } from '#lib/server/db.ts';
-import { locateFile } from '#lib/server/paths.ts';
+import { locateFile, shownPath } from '#lib/server/paths.ts';
 import { serveFile } from '#lib/server/serve.ts';
 import { thumbnail } from '#lib/server/thumbs.ts';
 import type { RequestHandler } from './$types';
@@ -12,7 +12,7 @@ export const GET: RequestHandler = async ({ params, url, request }) => {
 	let path: string;
 	let type = item.mime || 'application/octet-stream';
 	try {
-		const found = await locateFile(item.file_path);
+		const found = await locateFile(item);
 		if (!found) throw new Error('missing');
 		path = found.abs;
 		if (url.searchParams.has('thumb') && item.kind === 'image') {
@@ -23,7 +23,7 @@ export const GET: RequestHandler = async ({ params, url, request }) => {
 			if (thumb) [path, type] = [thumb, 'image/webp'];
 		}
 	} catch {
-		error(404, `data/files/${item.file_path} is missing`);
+		error(404, `${shownPath(item.tree, item.file_path)} is missing`);
 	}
 	return serveFile(path, type, request);
 };

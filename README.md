@@ -17,54 +17,67 @@ Open http://localhost:5180.
 
 ## How it works
 
-- **Files** (`data/files/`): put files, folders, or symlinks to either anywhere in it. The app
-  watches it (the watcher starts when the server answers its first request, so open the app once
-  after starting).
+- **Files**: two folders, shown merged as one tree (a folder can hold things from both):
+  - `data/managed/` holds the library's own files and folders. The library writes into it
+    (uploads, notes, links) and deletes from it when asked.
+  - `data/unmanaged/` holds symlinks to folders and files elsewhere (say, other repositories), at
+    whatever paths you like. The library never writes to it or deletes anything in it.
+  - The same path in both is two items. A symlink left in `data/managed/` gets a warning in the
+    Grid (in its folder) and at the top of the List and By type views: move it to the same path in
+    `data/unmanaged/`.
+  - The app watches both (the watcher starts when the server answers its first request, so open
+    the app once after starting).
   - New and changed files are indexed once they've stopped changing for 2 seconds. Each item
     records the SHA-256 of the bytes indexed, and the file's size and modification time: a file
     whose size and time still match is skipped without being read, and one whose hash matches is
     not re-indexed.
-  - A file moved or renamed within `data/files/` (or a folder of them) keeps its item, and so its
+  - A file moved or renamed (or a folder of them, even into the other tree) keeps its item, and so its
     places on spaces: a new file with the same hash as an item whose file has gone missing is that
     file. Files that disappear aren't removed from the index; their items are hidden until the
     files come back or turn up elsewhere.
   - Symlinked folders aren't watched inside (they may be busy repositories). `touch -h
-    data/files/<link>` has one checked: new and changed files in it are indexed. At startup, the
-    app catches up with everything in `data/files/`, but looks inside a linked folder only if its
+    data/unmanaged/<link>` has one checked: new and changed files in it are indexed. At startup, the
+    app catches up with everything in both, but looks inside a linked folder only if its
     link was touched (or added) since it was last looked inside.
   - Symlinks that point into the app's data folder are never followed.
   - Files that can't be read (binary, not UTF-8, empty, broken links) stay where they are, with a
-    `<path>.error` note in `data/failures/`; they're tried again when they change. Temporary errors
+    `<managed|unmanaged>/<path>.error` note in `data/failures/`; they're tried again when they change. Temporary errors
     (e.g. Ollama not running) are retried every 30 s, up to 3 attempts.
-  - `data/inbox/` is retired: anything left in it moves to the same place in `data/files/` at
-    startup. Files that failed back when failures were moved to `data/failures/` are still there;
-    move them back into `data/files/` to try them again.
+  - `data/files/` is retired: at startup it becomes `data/managed/`, each symlink in it moves to the
+    same path in `data/unmanaged/`, and each link becomes a `.link` file (keeping its item and its
+    places on spaces). Likewise `data/inbox/`: anything left in it moves to `data/managed/`.
 - **Rules** (`/rules`, or edit `data/index-rules.txt` directly): decide what gets indexed. One rule
   per line, `include|exclude name|regex <pattern>`:
   - `name` matches a file or folder name exactly, at any depth (`exclude name node_modules`).
-  - `regex` is a JavaScript regex tested against the path under `data/files`; folder paths end with
+  - `regex` is a JavaScript regex tested against the path (the same in either folder); folder paths end with
     `/` (`exclude regex ^library-app/build/$`).
   - Later lines win; unmatched paths are included. Excluded folders are never descended into.
   - Defaults exclude hidden files and folders (`.git/`, `.env`, …), `node_modules`, and backups
     (`~` and `.bak`). The app's own data folder is never indexed, and symlinks that point into it
-    are never followed (they move to `data/files` unindexed).
+    are never followed.
   - When the rules change, newly excluded items are removed from the index and newly included files
-    in `data/files` are indexed.
+    are indexed.
   - The page can check rules before saving: errors by line, what would be removed, and why a given
     path is included or excluded. "Remove from library" adds an exact-path exclude rule and
     takes the item out of the index, but keeps it (with its places on spaces, arrows and folder);
     the Rules page lists removed items with a Restore button, which deletes the rule and indexes
     the item again into the same item. Deleting the rule by hand restores it too. Delete drops a
     removed item for good (with its places on spaces) along with its file and rule. Files in
-    symlinked folders are never deleted; for them the button is Forget, which drops the item but
+    `data/unmanaged/` are never deleted; for them the button is Forget, which drops the item but
     keeps the rule, with a "Forgotten" comment, so the file stays excluded but leaves the list.
-- **Add** (`/add`): shows indexing activity. Uploads are saved in `data/files/` and indexed like
+- **Add** (`/add`): shows indexing activity. Uploads are saved in `data/managed/` and indexed like
   anything put there by hand.
-  Pasted text is saved as a file in `data/files/notes/` and indexed like any other file. Links are
-  fetched and indexed directly (downloaded images go to `data/files/downloads/`). A link can be
-  given a name instead of its page's title, and renamed later on its page. A page that can't be
-  fetched (it needs a password, the site is down) is still added, so it can go on spaces, but
-  with nothing in the index; its card says why, and its page has a Fetch again button.
+  Pasted text is saved as a file in `data/managed/notes/` and indexed like any other file.
+- **Links** are `.link` files: front matter like a Markdown file's (`title`, `cover`, `tags`),
+  then the URL. Add writes one into the chosen folder of `data/managed/`, named after the URL's
+  host and path (`en.wikipedia.org-wiki-Kissing_number.link`), with the given name or the page's
+  title, and the page's own icon (an `apple-touch-icon`, or its largest `icon`) as the cover if it
+  declares one. Edit, rename or move them like any file. The page is fetched and its text indexed
+  (and kept in the database: it exists nowhere else) when the URL is new or changed, or on
+  Re-index; editing only the front matter doesn't fetch it again. A page that can't be fetched (it
+  needs a password, the site is down) still makes an item, so it can go on spaces, but with
+  nothing in the index; its card says why, and its page has a Fetch again button. An image or a
+  PDF URL is saved as a file of its own instead.
 - **Storage**: text is split into ~1200-char chunks at paragraph breaks and embedded with
   `EMBED_MODEL` into `data/library.db` (sqlite-vec, cosine distance). For files, the database keeps
   only pointers: each chunk is a character range of the file, plus a ~400-char preview and the
@@ -86,14 +99,14 @@ Open http://localhost:5180.
   folder; the Folders switch turns that off to show everything at and below the current folder.
   Everything is listed by title, A–Z, numbers by value and ignoring a leading "The", "A" or
   "An" ("The Complete Stories" goes under C).
-  Links and notes can be *shown* in any folder (a virtual folder kept in the database; a note's
-  file stays in `data/files/notes/`): set it on the Add forms, with "+ Link here" / "+ Note here"
-  in a folder, or "Shown in folder" on the item page. Folders exist as long as something appears
-  in them, or when made with "+ Folder here" (virtual too: no directory is made on disk, so they
-  hold links and notes). "Remove folder" removes a folder and everything in it, like "Remove from
+  Notes can be *shown* in any folder (a virtual folder kept in the database; a note's file stays
+  in `data/managed/notes/`): set it on the Add form, with "+ Note here" in a folder, or "Shown in
+  folder" on the item page. "+ Link here" writes the link's file into the folder. Folders exist as
+  long as something appears in them, or when made with "+ Folder here" (virtual: no directory is
+  made on disk until a link is added there). "Remove folder" removes a folder and everything in it, like "Remove from
   library": one exclude rule covers its files, and the Rules page lists it as one entry to
-  Restore, Delete (which also deletes its directory in `data/files`, if the library owns it) or
-  Forget (for folders with anything in a symlinked folder: nothing on disk is touched). The 📁
+  Restore, Delete (which also deletes its directory in `data/managed/`) or Forget (for folders with
+  anything in `data/unmanaged/`: what's in `data/managed/` is deleted, nothing else is touched). The 📁
   panel on a space can put a folder itself on the space as a card; double-click it to open the
   folder. Items whose files can't be found (say a linked folder was removed) are hidden and not
   counted, but stay indexed and on their spaces, and come back when the files do.
@@ -112,11 +125,11 @@ Open http://localhost:5180.
   math via KaTeX (plus highlighted source), Markdown via marked, images inline. A link shows its
   page in a sandboxed frame, with the indexed text below, unless the site refuses to be framed
   (X-Frame-Options or frame-ancestors; the page then links to it instead); Re-index fetches it
-  again, keeping its name, and keeps the old text if the page can't be fetched. Files beside an
+  again, and keeps the old text if the page can't be fetched. Files beside an
   item's file are served at `/item/:id/<path>` (down from its folder only: no `..`, no symlinks
   below it), and the page's address ends in a slash, so a Markdown file's relative image references
   (`images/a.jpg`) show. "Remove from
-  library" removes the item from the index and adds an exclude rule; its file stays in `data/files/`.
+  library" removes the item from the index and adds an exclude rule; its file stays where it is.
 - **Search & ask** (`/search`): hybrid retrieval. Passages close in meaning come from the
   embeddings (nearest neighbours over chunks). Exact terms in the question (`backticked`, "quoted",
   or identifier-shaped like `queueMail` or `email-replaced`) are also looked up in a keyword index
@@ -143,7 +156,7 @@ Open http://localhost:5180.
 ## Tools
 
 Command-line importers in `tools/` turn other services' exports into Markdown files with front
-matter; point them at a folder in `data/files/` and the library indexes what they write. They have
+matter; point them at a folder in `data/managed/` and the library indexes what they write. They have
 no dependencies beyond Node.
 
 - `node tools/storygraph.mjs <StoryGraphExport.csv> <out-dir> [--limit N] [--no-covers]`: one file

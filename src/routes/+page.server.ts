@@ -13,7 +13,7 @@ import { KINDS, type ItemKind, type SpaceData } from '#lib/types.ts';
 import { error, fail, redirect } from '@sveltejs/kit';
 import { cleanFolder } from '#lib/browse.ts';
 import { cleanTags, hasAllTags, tagOptions } from '#lib/tags.ts';
-import { ensureFolder, folderItem, removeFolder } from '#lib/server/folders.ts';
+import { ensureFolder, folderItem, managedSymlinks, removeFolder } from '#lib/server/folders.ts';
 import type { Actions, PageServerLoad } from './$types';
 
 const VIEWS = ['spaces', 'grid', 'list', 'kinds'] as const;
@@ -59,6 +59,12 @@ export const load: PageServerLoad = ({ url }) => {
 	const dir = (url.searchParams.get('dir') ?? '').replace(/^\/+|\/+$/g, '');
 	const flat = url.searchParams.get('flat') === '1';
 	const tags = cleanTags(url.searchParams.getAll('tag'));
+	// Symlinks in data/managed to warn about: in the Grid, those in this folder; in the List and
+	// By type, everything below it too.
+	const strayLinks = managedSymlinks().filter((l) => {
+		const parent = l.split('/').slice(0, -1).join('/');
+		return view === 'grid' ? parent === dir : inside(parent, dir);
+	});
 	const all = kind ? shown.filter((i) => i.kind === kind) : shown;
 	// Everything at or below the current folder, by title, without folder cards.
 	const below = byTitle(all.filter((i) => i.kind !== 'folder' && inside(folderOf(i), dir)));
@@ -66,12 +72,12 @@ export const load: PageServerLoad = ({ url }) => {
 		// Filtering by tag looks below the folder too, as without Folders: matches are usually
 		// spread over subfolders. The breadcrumbs widen it.
 		const items = below.filter((i) => hasAllTags(i.tags, tags));
-		return { view, kind, dir, flat, tags, tagOptions: tagOptions(items, tags), folders: [] as Folder[], items, counts };
+		return { view, kind, dir, flat, tags, tagOptions: tagOptions(items, tags), folders: [] as Folder[], items, counts, strayLinks };
 	}
 	const options = tagOptions(below, []);
-	if (flat) return { view, kind, dir, flat, tags, tagOptions: options, folders: [] as Folder[], items: below, counts };
+	if (flat) return { view, kind, dir, flat, tags, tagOptions: options, folders: [] as Folder[], items: below, counts, strayLinks };
 	const { folders, items } = browse(all, dir);
-	return { view, kind, dir, flat, tags, tagOptions: options, folders, items, counts };
+	return { view, kind, dir, flat, tags, tagOptions: options, folders, items, counts, strayLinks };
 };
 
 export const actions: Actions = {
