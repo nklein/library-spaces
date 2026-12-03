@@ -1061,6 +1061,97 @@
 	/** Dot backdrop: the open space's view, or the blend. */
 	const bg = $derived(blend ? blend.bg : { k: view.scale, ox: originX, oy: originY });
 
+	// --- Hyperbolic backdrop -------------------------------------------------------------------------
+
+	/**
+	 * In the hyperbolic view the dots don't move together, so they can't be a repeating CSS
+	 * background: they're drawn on a canvas whenever the view changes. A level of dots gives way where
+	 * it would be closer than DOT_GAP (fading from DOT_FULL down); beyond that every 4th row and
+	 * column stays, then every 16th, and so on, so there's still something moving near the rim.
+	 * Each dot is drawn once, for its coarsest level. That's a few thousand dots at most.
+	 */
+	const DOT_GAP = 5;
+	const DOT_FULL = 12;
+	const DOT_SHADES = 6; // dots are drawn in this many opacities, one fill each
+	let dotCanvas = $state<HTMLCanvasElement>();
+	let dotColor = '';
+
+	// The theme follows the system's; pick up the dot color again when that changes.
+	$effect(() => {
+		const dark = matchMedia('(prefers-color-scheme: dark)');
+		const reset = () => {
+			dotColor = '';
+			if (dotCanvas && hyperbolic) drawDots(dotCanvas, bgView());
+		};
+		dark.addEventListener('change', reset);
+		return () => dark.removeEventListener('change', reset);
+	});
+
+	/** The view the backdrop shows: the open space's, or the blend between two. */
+	const bgView = (): View => ({ scale: bg.k, cx: (width / 2 - bg.ox) / bg.k, cy: (height / 2 - bg.oy) / bg.k });
+
+	$effect(() => {
+		if (dotCanvas && hyperbolic) drawDots(dotCanvas, bgView());
+	});
+
+	function drawDots(cv: HTMLCanvasElement, v: View) {
+		const dpr = devicePixelRatio || 1;
+		const w = Math.round(width * dpr);
+		const h = Math.round(height * dpr);
+		if (cv.width !== w || cv.height !== h) {
+			cv.width = w;
+			cv.height = h;
+		}
+		const ctx = cv.getContext('2d');
+		const a = alpha();
+		if (!ctx || !a) return;
+		ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+		ctx.clearRect(0, 0, width, height);
+		dotColor ||= getComputedStyle(cv).getPropertyValue('--border').trim() || '#ccc';
+
+		// Levels of dots, finest first, out to where each is DOT_GAP apart along the radius (where
+		// the plane is squeezed most): L·scale/cosh²(r·scale/a) = DOT_GAP. Levels too dense even in
+		// the middle are skipped (zoomed far out); the last is the first that reaches no farther
+		// than its own spacing.
+		const levels: { L: number; rMax: number }[] = [];
+		for (let L = GRID_SPACING, m = 0; m < 12; L *= 4, m++) {
+			const c2 = (L * v.scale) / DOT_GAP;
+			if (c2 <= 1) continue;
+			const rMax = (Math.acosh(Math.sqrt(c2)) * a) / v.scale;
+			levels.push({ L, rMax });
+			if (rMax < L) break;
+		}
+
+		const shades = Array.from({ length: DOT_SHADES }, () => new Path2D());
+		levels.forEach(({ L, rMax }, n) => {
+			const coarser = n < levels.length - 1 ? levels[n + 1].L / L : 0;
+			for (let i = Math.ceil((v.cx - rMax) / L); i * L <= v.cx + rMax; i++) {
+				for (let j = Math.ceil((v.cy - rMax) / L); j * L <= v.cy + rMax; j++) {
+					if (coarser && i % coarser === 0 && j % coarser === 0) continue; // drawn with that level
+					const dx = i * L - v.cx;
+					const dy = j * L - v.cy;
+					const r = Math.hypot(dx, dy);
+					if (r > rMax) continue;
+					const t = (r * v.scale) / a;
+					const gap = (L * v.scale) / Math.cosh(t) ** 2;
+					const shown = Math.min(1, (gap - DOT_GAP) / (DOT_FULL - DOT_GAP));
+					if (shown <= 0) continue;
+					const f = r ? (a * Math.tanh(t)) / r : v.scale;
+					const x = width / 2 + dx * f;
+					const y = height / 2 + dy * f;
+					const path = shades[Math.ceil(shown * DOT_SHADES) - 1];
+					path.moveTo(x + 1, y);
+					path.arc(x, y, 1, 0, 2 * Math.PI);
+				}
+			}
+		});
+		ctx.fillStyle = dotColor;
+		shades.forEach((path, b) => {
+			ctx.globalAlpha = (b + 1) / DOT_SHADES;
+			ctx.fill(path);
+		});
+	}
+
 	/** "Name 12 cards" lines for the name button, which rolls from one space's to the next. */
 	const cardCount = (st: SpaceState) => Object.keys(st.positions).filter((id) => itemById.has(Number(id))).length;
 	let lineWidths = $state<Record<number, number>>({});
@@ -1127,6 +1218,9 @@
 	role="application"
 	aria-label="Space {info.name}"
 >
+	{#if hyperbolic}
+		<canvas class="dots" bind:this={dotCanvas} style:width="{width}px" style:height="{height}px" aria-hidden="true"></canvas>
+	{/if}
 	{#if blend}
 		<!-- Between two spaces: everything in screen coordinates, blended. -->
 		<div class="blend" aria-hidden="true">
@@ -1598,6 +1692,7 @@
 	.blend .placed, .hyper .placed { left: 0; top: 0; transform-origin: 0 0; }
 	.hyper { position: absolute; inset: 0; }
 	.canvas.hyperbolic { background-image: none; }
+	.dots { position: absolute; left: 0; top: 0; pointer-events: none; }
 	/* The disc everything in the hyperbolic view is drawn in. */
 	.rim {
 		position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); border-radius: 50%;
