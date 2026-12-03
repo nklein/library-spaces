@@ -94,10 +94,12 @@
 	<form id="link" class="card" method="POST" action="?/link" use:enhance={track('link')}>
 		<h2>Link</h2>
 		<p class="muted small">
-			The page is fetched and its text indexed. Image URLs are described. Links can be shown in any
+			The page is fetched and its text indexed. Image URLs are described. A page that can't be
+			fetched (say it needs a password) is added anyway, without its text. Links can be shown in any
 			folder.
 		</p>
 		<input name="url" type="url" placeholder="https://…" required />
+		<input name="title" placeholder="Name (blank: the page's title)" aria-label="Name" />
 		<input name="folder" value={data.folder} list="folder-suggestions" placeholder="Show in folder (blank: top level)" aria-label="Show in folder" />
 		<button disabled={!!busy}>{busy === 'link' ? 'Fetching…' : 'Add link'}</button>
 		{#if form?.form === 'link' && 'error' in form && form.error}<pre class="error">{form.error}</pre>{/if}

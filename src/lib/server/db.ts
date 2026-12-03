@@ -81,6 +81,8 @@ if (!itemColumns.has('preview')) db.exec(`ALTER TABLE items ADD COLUMN preview T
 if (!itemColumns.has('folder')) db.exec(`ALTER TABLE items ADD COLUMN folder TEXT`);
 // Removed from the library (see Item.removed_at in types.ts).
 if (!itemColumns.has('removed_at')) db.exec(`ALTER TABLE items ADD COLUMN removed_at TEXT`);
+// Why a link isn't indexed (see Item.unindexed in types.ts).
+if (!itemColumns.has('unindexed')) db.exec(`ALTER TABLE items ADD COLUMN unindexed TEXT`);
 const chunkColumns = new Set(
 	(db.prepare(`PRAGMA table_info(chunks)`).all() as { name: string }[]).map((c) => c.name)
 );

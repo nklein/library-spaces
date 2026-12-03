@@ -1,7 +1,7 @@
 import { error, fail, redirect } from '@sveltejs/kit';
 import { allFolders, cleanFolder, folderOf } from '#lib/browse.ts';
-import { getItem, listShownItems, setItemFolder, softRemoveItem } from '#lib/server/db.ts';
-import { indexFile, readItemFile } from '#lib/server/ingest.ts';
+import { db, getItem, listShownItems, setItemFolder, softRemoveItem } from '#lib/server/db.ts';
+import { indexFile, ingestLink, readItemFile } from '#lib/server/ingest.ts';
 import { locateFile } from '#lib/server/paths.ts';
 import { highlight, renderItem } from '#lib/server/render.ts';
 import { excludeExactPath } from '#lib/server/rules.ts';
@@ -48,6 +48,23 @@ export const actions: Actions = {
 		if (item.file_path && !item.file_path.startsWith('notes/'))
 			return fail(400, { error: 'Files appear where they are in data/files.' });
 		setItemFolder(item.id, cleanFolder(String((await request.formData()).get('folder') ?? '')) || null);
+	},
+	/** Name a link (or anything added from a URL) something other than its page's title. */
+	rename: async ({ params, request }) => {
+		const item = getItem(Number(params.id));
+		if (!item?.source?.startsWith('http')) return fail(400, { error: 'Only links can be renamed.' });
+		const title = String((await request.formData()).get('title') ?? '').trim();
+		db.prepare(`UPDATE items SET title = ? WHERE id = ?`).run(title || item.source, item.id);
+	},
+	/** Try a link that couldn't be fetched again (say the password protection is gone). */
+	refetch: async ({ params }) => {
+		const item = getItem(Number(params.id));
+		if (!item?.unindexed || !item.source) return fail(400, { error: 'Nothing to fetch again.' });
+		try {
+			await ingestLink(item.source, { title: item.title !== item.source ? item.title : undefined, replaceId: item.id });
+		} catch (e) {
+			return fail(500, { error: e instanceof Error ? e.message : String(e) });
+		}
 	},
 	reindex: async ({ params }) => {
 		const item = getItem(Number(params.id));

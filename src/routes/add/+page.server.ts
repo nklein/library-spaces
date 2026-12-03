@@ -47,9 +47,10 @@ export const actions: Actions = {
 		const form = await request.formData();
 		const url = String(form.get('url') ?? '').trim();
 		if (!/^https?:\/\//i.test(url)) return fail(400, { form: 'link', error: 'Enter an http(s) URL.' });
+		const title = String(form.get('title') ?? '').trim() || undefined;
 		let id: number;
 		try {
-			id = await ingestLink(url);
+			id = await ingestLink(url, { title });
 		} catch (e) {
 			return fail(500, { form: 'link', error: message(e) });
 		}

@@ -26,6 +26,11 @@ export interface Item {
 	 * places on spaces and its folder) so it can be restored from the Rules page.
 	 */
 	removed_at: string | null;
+	/**
+	 * Set on a link whose page couldn't be fetched (say it needs a password): why not, e.g. "401
+	 * Unauthorized". It has a card but no text in the index.
+	 */
+	unindexed?: string | null;
 }
 
 /** Whether a file-backed item's file still matches what was indexed. */

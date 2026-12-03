@@ -50,7 +50,10 @@ Open http://localhost:5180.
     keeps the rule, with a "Forgotten" comment, so the file stays excluded but leaves the list.
 - **Add** (`/add`): shows inbox activity. Uploads go through `data/inbox/` with the same rules.
   Pasted text is saved as a file in `data/files/notes/` and indexed like any other file. Links are
-  fetched and indexed directly (downloaded images go to `data/files/downloads/`).
+  fetched and indexed directly (downloaded images go to `data/files/downloads/`). A link can be
+  given a name instead of its page's title, and renamed later on its page. A page that can't be
+  fetched (it needs a password, the site is down) is still added, so it can go on spaces, but
+  with nothing in the index; its card says why, and its page has a Fetch again button.
 - **Storage**: text is split into ~1200-char chunks at paragraph breaks and embedded with
   `EMBED_MODEL` into `data/library.db` (sqlite-vec, cosine distance). For files, the database keeps
   only pointers: each chunk is a character range of the file, plus a ~400-char preview and the

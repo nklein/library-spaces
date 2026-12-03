@@ -20,6 +20,12 @@
 	);
 	let folderDraft = $derived(folderOf(item));
 
+	/** Renaming a link: the name being typed, while the form is open. */
+	let renaming = $state(false);
+	let nameDraft = $derived(item.title);
+	/** Fetching a link again takes a few seconds. */
+	let refetching = $state(false);
+
 	/** Whether this page was reached from another page of the app (so Back returns there). */
 	let cameFromApp = $state(false);
 	afterNavigate(({ from }) => {
@@ -47,14 +53,37 @@
 <div class="head">
 	<div>
 		<span class="kind">{item.kind}</span>
-		<h1>{item.title}</h1>
+		{#if renaming}
+			<form
+				method="POST"
+				action="?/rename"
+				class="rename"
+				use:enhance={() => async ({ update }) => {
+					await update({ reset: false });
+					renaming = false;
+				}}
+			>
+				<!-- svelte-ignore a11y_autofocus -->
+				<input name="title" bind:value={nameDraft} aria-label="Name" autofocus
+					onkeydown={(e) => e.key === 'Escape' && (renaming = false)} />
+				<button>Save</button>
+				<button type="button" class="secondary" onclick={() => (renaming = false)}>Cancel</button>
+			</form>
+		{:else}
+			<h1>
+				{item.title}
+				{#if item.source?.startsWith('http')}
+					<button class="secondary small rename-btn" onclick={() => { nameDraft = item.title; renaming = true; }}>Rename</button>
+				{/if}
+			</h1>
+		{/if}
 		{#if item.source?.startsWith('http')}
 			<a href={item.source} target="_blank" rel="noopener noreferrer">{item.source}</a>
 		{/if}
 		<p class="muted small">
 			{#if data.file}<code>{data.file.location}</code>{#if data.file.inInbox}
 					(still in the inbox; it moves to <code>data/files</code> when its folder is done){/if} · {/if}
-			Indexed {item.indexed_at ?? item.created_at}
+			{#if item.unindexed}Added {item.created_at}{:else}Indexed {item.indexed_at ?? item.created_at}{/if}
 			{#if item.sha256}· <span title="SHA-256 of the indexed bytes: {item.sha256}">sha256 {item.sha256.slice(0, 12)}…</span>{/if}
 		</p>
 		{#if data.fileStatus === 'changed'}
@@ -64,6 +93,23 @@
 			</form>
 		{:else if data.fileStatus === 'missing'}
 			<p class="notice small error">The file is no longer at <code>{data.file?.location}</code>.</p>
+		{/if}
+		{#if item.unindexed}
+			<form
+				method="POST"
+				action="?/refetch"
+				class="notice small"
+				use:enhance={() => {
+					refetching = true;
+					return async ({ update }) => {
+						await update();
+						refetching = false;
+					};
+				}}
+			>
+				Not indexed: {item.unindexed}.
+				<button class="secondary" disabled={refetching}>{refetching ? 'Fetching…' : 'Fetch again'}</button>
+			</form>
 		{/if}
 		{#if item.removed_at}
 			<p class="notice small error">
@@ -146,7 +192,7 @@
 	{@html data.rendered.html}
 {:else if item.kind === 'markdown'}
 	<article class="card prose">{@html data.rendered.html}</article>
-{:else}
+{:else if item.content}
 	<article class="card pre">{item.content}</article>
 {/if}
 
@@ -160,6 +206,9 @@
 	.notice { display: flex; gap: 0.75rem; align-items: center; flex-wrap: wrap; margin: 0.5rem 0; }
 	code { font-size: 0.85em; }
 	h1 { margin: 0.4rem 0; }
+	.rename-btn { padding: 0.15rem 0.55rem; vertical-align: middle; margin-left: 0.4rem; font-weight: normal; }
+	.rename { display: flex; gap: 0.5rem; align-items: center; margin: 0.4rem 0; }
+	.rename input { flex: 1; font-size: 1.2rem; padding: 0.3rem 0.5rem; }
 	h2 { font-size: 1rem; }
 	.small { font-size: 0.85rem; }
 	/* SVGs often have no size of their own and a transparent background: give them room and a backdrop. */
