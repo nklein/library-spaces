@@ -15,7 +15,7 @@ export class UnsupportedFileError extends Error {}
 const CODE_EXTS = new Set([
 	'.js', '.mjs', '.ts', '.tsx', '.jsx', '.svelte', '.py', '.rb', '.go', '.rs', '.c', '.h',
 	'.cpp', '.hpp', '.cc', '.java', '.kt', '.swift', '.cs', '.php', '.sh', '.zsh', '.bash',
-	'.lisp', '.lsp', '.cl', '.el', '.clj', '.scm', '.hs', '.ml', '.sql', '.lua', '.r', '.jl',
+	'.lisp', '.lsp', '.cl', '.asd', '.el', '.clj', '.scm', '.hs', '.ml', '.sql', '.lua', '.r', '.jl',
 	'.json', '.yaml', '.yml', '.toml', '.css', '.scss', '.html', '.xml'
 ]);
 

@@ -7,7 +7,8 @@ import type { Item } from '#lib/types.ts';
 const EXT_LANG: Record<string, string> = {
 	'.py': 'python', '.rb': 'ruby', '.rs': 'rust', '.sh': 'bash', '.zsh': 'bash', '.yml': 'yaml',
 	'.h': 'c', '.hpp': 'cpp', '.cc': 'cpp', '.kt': 'kotlin', '.cs': 'csharp', '.el': 'elisp',
-	'.lsp': 'common-lisp', '.cl': 'common-lisp', '.lisp': 'common-lisp', '.clj': 'clojure',
+	'.lsp': 'common-lisp', '.cl': 'common-lisp', '.lisp': 'common-lisp',
+	'.asd': 'common-lisp', // ASDF system definitions are Common Lisp '.clj': 'clojure',
 	'.scm': 'scheme', '.hs': 'haskell', '.ml': 'ocaml', '.jl': 'julia', '.mjs': 'javascript',
 	'.js': 'javascript', '.ts': 'typescript', '.md': 'markdown', '.tex': 'latex', '.sty': 'latex',
 	'.bib': 'bibtex'

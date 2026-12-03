@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { db, getMeta, setMeta } from './db';
-import { decodeText, PREVIEW_CHARS, sha256, type Range } from './ingest';
+import { decodeText, detectKind, PREVIEW_CHARS, sha256, type Range } from './ingest';
 import { locateFileSync } from './paths';
 
 /**
@@ -124,4 +124,26 @@ export function buildKeywordIndex() {
 		`[migrate] keyword index built for ${chunks.length - missing} chunks` +
 			(missing ? ` (${missing} skipped: file missing)` : '')
 	);
+}
+
+/**
+ * Text kinds come from file extensions, and the list grows (e.g. .asd files became code). An
+ * unchanged file isn't re-indexed, so bring existing items' kinds up to date here. Only between
+ * the plain-text kinds: their stored data doesn't depend on the kind. Runs at startup.
+ */
+export function updateTextKinds() {
+	const TEXT_KINDS = ['text', 'code', 'markdown', 'latex'];
+	const rows = db
+		.prepare(`SELECT id, kind, file_path FROM items WHERE file_path IS NOT NULL AND kind IN ('text', 'code', 'markdown', 'latex')`)
+		.all() as { id: number; kind: string; file_path: string }[];
+	const set = db.prepare(`UPDATE items SET kind = ? WHERE id = ?`);
+	let n = 0;
+	for (const r of rows) {
+		const kind = detectKind(r.file_path);
+		if (kind !== r.kind && TEXT_KINDS.includes(kind)) {
+			set.run(kind, r.id);
+			n++;
+		}
+	}
+	if (n) console.log(`[migrate] ${n} item${n === 1 ? '' : 's'} now shown as a different kind of text`);
 }
