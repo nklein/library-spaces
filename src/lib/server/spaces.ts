@@ -8,6 +8,7 @@ import {
 	type SpaceOp
 } from '#lib/types.ts';
 import { cleanTags } from '#lib/tags.ts';
+import { CARD_WIDTH, DEFAULT_HEIGHT, freeSpot } from '#lib/spots.ts';
 
 type SpaceRow = Omit<Space, 'tags'>;
 
@@ -55,6 +56,63 @@ export function rememberLibraryPage(query: string, spaceId?: number) {
 
 /** The Library page last viewed, as a query string, if any. */
 export const lastLibraryPage = () => getMeta('last_library');
+
+/**
+ * Each space with a label that tells it apart: its name, or, when another space has the same name
+ * (ignoring case), its name and number, "Home (#3)". The item page picks spaces by label.
+ */
+export function spaceLabels(): { id: number; name: string; label: string }[] {
+	const spaces = db.prepare(`SELECT id, name FROM spaces ORDER BY name COLLATE NOCASE, id`).all() as { id: number; name: string }[];
+	const count = new Map<string, number>();
+	for (const s of spaces) count.set(s.name.toLowerCase(), (count.get(s.name.toLowerCase()) ?? 0) + 1);
+	return spaces.map((s) => ({ ...s, label: count.get(s.name.toLowerCase())! > 1 ? `${s.name} (#${s.id})` : s.name }));
+}
+
+/** The spaces an item is on, with how many arrows it has on each. */
+export function itemSpaces(itemId: number): { id: number; arrows: number }[] {
+	return db
+		.prepare(
+			`SELECT c.space_id AS id,
+			        (SELECT count(*) FROM space_arrows a
+			         WHERE a.space_id = c.space_id AND (a.from_item = c.item_id OR a.to_item = c.item_id)) AS arrows
+			 FROM space_cards c WHERE c.item_id = ?`
+		)
+		.all(itemId) as { id: number; arrows: number }[];
+}
+
+/**
+ * Put an item on exactly these spaces, given by label (see spaceLabels): it's taken off the others
+ * (with its arrows there), and a label that's no space's makes a new space of that name. A card
+ * put on a space goes in the free spot nearest the middle of the space's view, on top, and the
+ * last space it's put on becomes the one the Spaces button opens.
+ */
+export function setItemSpaces(itemId: number, labels: string[]) {
+	db.transaction(() => {
+		const byLabel = new Map(spaceLabels().map((s) => [s.label.toLowerCase(), s.id]));
+		// In the order given: the newest label comes last.
+		const wanted = new Set<number>();
+		for (const label of labels) {
+			const name = cleanName(label);
+			wanted.add(byLabel.get(name.toLowerCase()) ?? createSpace(name).id);
+		}
+		let last: number | undefined;
+		const on = new Set(itemSpaces(itemId).map((s) => s.id));
+		const remove = db.prepare(`DELETE FROM space_cards WHERE space_id = ? AND item_id = ?`);
+		for (const id of on) if (!wanted.has(id)) remove.run(id, itemId);
+		const place = db.prepare(`INSERT INTO space_cards (space_id, item_id, x, y, z) VALUES (?, ?, ?, ?, ?)`);
+		for (const id of wanted) {
+			if (on.has(id)) continue;
+			const space = getSpace(id)!;
+			const cards = spaceCards(id);
+			// Cards on the canvas are as tall as their content; here they're all taken as the default.
+			const rects = cards.map((c) => ({ x: c.x, y: c.y, w: CARD_WIDTH, h: DEFAULT_HEIGHT }));
+			const { x, y } = freeSpot(rects, space.center_x, space.center_y, CARD_WIDTH, DEFAULT_HEIGHT);
+			place.run(id, itemId, x, y, Math.max(0, ...cards.map((c) => c.z)) + 1);
+			last = id;
+		}
+		if (last !== undefined) setMeta('last_space', String(last));
+	})();
+}
 
 export function spaceCards(spaceId: number): SpaceCard[] {
 	return db

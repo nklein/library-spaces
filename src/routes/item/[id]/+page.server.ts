@@ -1,7 +1,7 @@
 import { error, fail, redirect } from '@sveltejs/kit';
 import { folderOf, folderPathOf } from '#lib/browse.ts';
 import { allItemTags, getItem, itemTags, setItemTags, softRemoveItem } from '#lib/server/db.ts';
-import { listSpaces } from '#lib/server/spaces.ts';
+import { itemSpaces, listSpaces, setItemSpaces, spaceLabels } from '#lib/server/spaces.ts';
 import { cleanTags } from '#lib/tags.ts';
 import { readItemFile } from '#lib/server/ingest.ts';
 import { locateFile, shownPath } from '#lib/server/paths.ts';
@@ -75,6 +75,9 @@ export const load: PageServerLoad = async ({ params, url }) => {
 		fileStatus: file?.status ?? null,
 		file,
 		tags: itemTags(item.id),
+		// Spaces it's on (with its arrows there), and every space by label for picking.
+		onSpaces: itemSpaces(item.id),
+		spaces: spaceLabels(),
 		// Offered while typing a tag: those on other items and on spaces.
 		tagSuggestions: [...new Set([...allItemTags(), ...listSpaces().flatMap((s) => s.tags)])].sort((a, b) =>
 			a.localeCompare(b, undefined, { sensitivity: 'base' })
@@ -89,6 +92,16 @@ export const actions: Actions = {
 		if (!item) return fail(404, { error: 'Not found.' });
 		try {
 			setItemTags(item.id, cleanTags((await request.formData()).getAll('tag')), false);
+		} catch (e) {
+			return fail(400, { error: e instanceof Error ? e.message : String(e) });
+		}
+	},
+	/** The spaces it's on, by label; a label that's no space's makes one. */
+	spaces: async ({ params, request }) => {
+		const item = getItem(Number(params.id));
+		if (!item) return fail(404, { error: 'Not found.' });
+		try {
+			setItemSpaces(item.id, (await request.formData()).getAll('space').map(String));
 		} catch (e) {
 			return fail(400, { error: e instanceof Error ? e.message : String(e) });
 		}

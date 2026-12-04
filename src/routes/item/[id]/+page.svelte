@@ -29,15 +29,47 @@
 	const fileTags = $derived(data.tags.filter((t) => t.fromFile).map((t) => t.tag));
 	let ownTags = $derived(data.tags.filter((t) => !t.fromFile).map((t) => t.tag));
 	let tagError = $state('');
+	/** Send a list (tags, spaces) to one of this page's actions; returns what went wrong, if anything. */
+	async function postList(action: string, field: string, values: string[], what: string) {
+		const body = new FormData();
+		for (const v of values) body.append(field, v);
+		const res = await fetch(`?/${action}`, { method: 'POST', body, headers: { 'x-sveltekit-action': 'true' } });
+		const result = deserialize(await res.text());
+		await invalidateAll();
+		return result.type === 'failure' ? String(result.data?.error ?? `Couldn’t save the ${what}.`) : result.type === 'error' ? `Couldn’t save the ${what}.` : '';
+	}
 	async function saveTags(next: string[]) {
 		ownTags = next;
-		const body = new FormData();
-		for (const t of next) body.append('tag', t);
-		const res = await fetch('?/tags', { method: 'POST', body, headers: { 'x-sveltekit-action': 'true' } });
-		const result = deserialize(await res.text());
-		tagError = result.type === 'failure' ? String(result.data?.error ?? 'Couldn’t save the tags.') : result.type === 'error' ? 'Couldn’t save the tags.' : '';
-		await invalidateAll();
+		tagError = await postList('tags', 'tag', next, 'tags');
 	}
+
+	/** The spaces it's on, picked like tags: by label (a name, or a name and number when names repeat). */
+	const labelOf = $derived(new Map(data.spaces.map((s) => [s.id, s.label])));
+	const spaceIdOf = $derived(new Map(data.spaces.map((s) => [s.label.toLowerCase(), s.id])));
+	let onSpaces = $derived(
+		data.onSpaces
+			.map((s) => labelOf.get(s.id) ?? '')
+			.filter(Boolean)
+			.sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }))
+	);
+	let spaceError = $state('');
+	async function saveSpaces(next: string[]) {
+		// Taking it off a space takes its arrows there too: ask first.
+		const kept = new Set(next.map((l) => l.toLowerCase()));
+		const losing = data.onSpaces.filter((s) => s.arrows && !kept.has((labelOf.get(s.id) ?? '').toLowerCase()));
+		const arrows = losing.reduce((n, s) => n + s.arrows, 0);
+		if (
+			losing.length &&
+			!confirm(`Take it off ${losing.map((s) => `“${labelOf.get(s.id)}”`).join(', ')}? Its ${arrows} arrow${arrows === 1 ? '' : 's'} there will go too.`)
+		)
+			return;
+		onSpaces = next;
+		spaceError = await postList('spaces', 'space', next, 'spaces');
+	}
+	const spaceHref = (label: string) => {
+		const id = spaceIdOf.get(label.toLowerCase());
+		return id ? `/?view=spaces&space=${id}` : '/?view=spaces';
+	};
 	/** A tag links to the Grid of the item's folder, showing what has it there and below. */
 	function tagHref(tag: string) {
 		const p = new URLSearchParams({ view: 'grid' });
@@ -95,6 +127,23 @@
 			/>
 		</div>
 		{#if tagError}<p class="error small">{tagError}</p>{/if}
+		{#if !item.removed_at}
+			<div class="tag-row small">
+				<label for="item-space-input" class="muted">Spaces</label>
+				<TagInput
+					id="item-space-input"
+					tags={onSpaces}
+					suggestions={data.spaces.map((s) => s.label)}
+					ontags={saveSpaces}
+					href={spaceHref}
+					placeholder="Put it on a space (a new name makes one)"
+					placeholderMore="Add a space"
+					maxlength={200}
+					whole
+				/>
+			</div>
+			{#if spaceError}<p class="error small">{spaceError}</p>{/if}
+		{/if}
 		{#if data.fileStatus === 'changed' && !item.index_error}
 			<form method="POST" action="?/reindex" class="notice small" use:enhance>
 				The file has changed since it was indexed.
@@ -262,6 +311,7 @@
 	.crumbs { display: flex; gap: 0.4rem; flex-wrap: wrap; margin-bottom: 0.5rem; }
 	.tag-row { display: flex; gap: 0.6rem; align-items: center; margin: 0.5rem 0; max-width: 48rem; }
 	.tag-row > :global(.tags) { flex: 1; }
+	.tag-row > label { min-width: 3.4rem; }
 	.notice { display: flex; gap: 0.75rem; align-items: center; flex-wrap: wrap; margin: 0.5rem 0; }
 	code { font-size: 0.85em; }
 	h1 { margin: 0.4rem 0; }

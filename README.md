@@ -156,6 +156,12 @@ in Docker, hosted models, getting files in and out, backups, and keeping it priv
   tag…", then "And tag…" to narrow), and so does the 📁 panel on a space, where
   ⌘A adds everything it shows (say, everything with the chosen tags) to the space. The filter is
   part of the page's address, so bookmarks and the Library link keep it.
+- **Spaces on the item page**: the spaces an item is on are listed under its tags, the same way,
+  each linking to its space. Typing offers the other spaces; a name that's no space's makes a new
+  one. A card put on a space this way goes in the free spot nearest the middle of the space's
+  view (the one you'd see going there now), on top, and that space becomes the one the Spaces
+  button opens. × takes it off that space, with its arrows there (asking first if it has any). Spaces
+  with the same name are told apart by number: "Home (#3)".
 - **Copy and paste between spaces**: ⌘C copies the selected cards with their layout and the arrows
   between them (⌘X does too, then takes them off the space); ⌘V puts them back where they were,
   and selects them. On another space they keep those places if nothing's there and they're near

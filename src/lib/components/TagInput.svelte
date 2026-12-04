@@ -2,6 +2,8 @@
 	/**
 	 * Tags as pills, with a field to add more: Enter or a comma adds what's typed, Backspace in the
 	 * empty field takes the last one off. Changes are reported through `ontags` as they happen.
+	 * With `whole`, what's typed is one name as it is (commas and leading # kept), for names such as
+	 * spaces'.
 	 */
 	let {
 		id,
@@ -11,7 +13,10 @@
 		suggestions,
 		ontags,
 		href,
-		placeholder = 'Add tags, e.g. research'
+		placeholder = 'Add tags, e.g. research',
+		placeholderMore = 'Add a tag',
+		maxlength = 50,
+		whole = false
 	}: {
 		/** The field's id, for a label's `for`. */
 		id: string;
@@ -26,6 +31,11 @@
 		/** Makes each tag a link. */
 		href?: (tag: string) => string;
 		placeholder?: string;
+		/** The field's placeholder once there are some. */
+		placeholderMore?: string;
+		maxlength?: number;
+		/** Take what's typed as one name: no splitting at commas, no stripping of a leading #. */
+		whole?: boolean;
 	} = $props();
 
 	let input = $state('');
@@ -34,14 +44,14 @@
 
 	function add(text: string) {
 		const next = [...tags];
-		for (const t of text.split(',').map((t) => t.trim().replace(/^#+/, '').trim()))
+		for (const t of whole ? [text.trim()] : text.split(',').map((t) => t.trim().replace(/^#+/, '').trim()))
 			if (t && !has(t) && !next.some((x) => x.toLowerCase() === t.toLowerCase())) next.push(t);
 		if (next.length !== tags.length) ontags(next);
 		input = '';
 	}
 
 	function onkeydown(e: KeyboardEvent) {
-		if (e.key === 'Enter' || e.key === ',') {
+		if (e.key === 'Enter' || (e.key === ',' && !whole)) {
 			e.preventDefault();
 			add(input);
 		} else if (e.key === 'Backspace' && !input && tags.length) {
@@ -72,9 +82,9 @@
 		bind:value={input}
 		{onkeydown}
 		onblur={() => input.trim() && add(input)}
-		placeholder={tags.length || fixed.length ? 'Add a tag' : placeholder}
+		placeholder={tags.length || fixed.length ? placeholderMore : placeholder}
 		list="{id}-suggestions"
-		maxlength="50"
+		{maxlength}
 		autocomplete="off"
 	/>
 	<datalist id="{id}-suggestions">

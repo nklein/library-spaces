@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { CARD_WIDTH, DEFAULT_HEIGHT, freeSpot as findFreeSpot } from '#lib/spots.ts';
 	import { goto } from '$app/navigation';
 	import { SvelteSet } from 'svelte/reactivity';
 	import {
@@ -47,8 +48,6 @@
 	} = $props();
 
 	type Tool = 'folder' | 'grab' | 'select' | 'arrow';
-	const CARD_WIDTH = 240;
-	const DEFAULT_HEIGHT = 200; // until a card has been measured
 	const MIN_SCALE = 0.05;
 	const MAX_SCALE = 4;
 	/** World distance between the backdrop's dots. Shift while dragging snaps to half of it. */
@@ -344,33 +343,7 @@
 	);
 
 	/** A free spot for a new card, as close to the middle of the view as possible. */
-	function freeSpot(): { x: number; y: number } {
-		const gap = 24;
-		const stepX = CARD_WIDTH + gap;
-		const stepY = DEFAULT_HEIGHT + gap;
-		const ox = view.cx - CARD_WIDTH / 2;
-		const oy = view.cy - DEFAULT_HEIGHT / 2;
-		const rects = placed.map(rectOf);
-		const free = (x: number, y: number) =>
-			rects.every(
-				(r) => x + CARD_WIDTH + gap <= r.x || r.x + r.w + gap <= x || y + DEFAULT_HEIGHT + gap <= r.y || r.y + r.h + gap <= y
-			);
-		// Grid cells in rings around the middle, nearest first, starting to the right and going clockwise.
-		const angle = (i: number, j: number) => (Math.atan2(j, i) + 2 * Math.PI) % (2 * Math.PI);
-		for (let ring = 0; ring < 100; ring++) {
-			const cells: [number, number][] = [];
-			for (let j = -ring; j <= ring; j++)
-				for (let i = -ring; i <= ring; i++)
-					if (Math.max(Math.abs(i), Math.abs(j)) === ring) cells.push([i, j]);
-			cells.sort(([a, b], [c, d]) => a * a + b * b - (c * c + d * d) || angle(a, b) - angle(c, d));
-			for (const [i, j] of cells) {
-				const x = ox + i * stepX;
-				const y = oy + j * stepY;
-				if (free(x, y)) return { x, y };
-			}
-		}
-		return { x: ox, y: oy };
-	}
+	const freeSpot = () => findFreeSpot(placed.map(rectOf), view.cx, view.cy, CARD_WIDTH, DEFAULT_HEIGHT);
 
 	/** Take cards off this space (the items stay in the library). */
 	function removeCards(ids: number[]) {
