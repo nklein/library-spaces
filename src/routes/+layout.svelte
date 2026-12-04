@@ -8,7 +8,6 @@
 
 	const nav = [
 		{ href: '/search', label: 'Search & ask' },
-		{ href: '/add', label: 'Add' },
 		{ href: '/controls', label: 'Controls' }
 	];
 

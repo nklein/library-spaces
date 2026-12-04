@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
+	import type { SubmitFunction } from '$app/forms';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { crumbsFor, subfolderOf as relativeFolder, type Folder } from '#lib/browse.ts';
@@ -34,6 +35,40 @@
 	const action = (name: string) => `?${page.url.searchParams}&/${name}`;
 	let naming = $state(false);
 	const folderName = $derived(data.dir.split('/').at(-1));
+
+	// ---- Adding here: uploads, notes and links go into this folder of data/managed ----
+
+	let noteDialog = $state<HTMLDialogElement>();
+	let linkDialog = $state<HTMLDialogElement>();
+	let uploadForm = $state<HTMLFormElement>();
+	let fileInput = $state<HTMLInputElement>();
+	/** The add under way, and what went wrong with the last one. */
+	let adding = $state<'upload' | 'note' | 'link' | null>(null);
+	let addError = $state<{ kind: 'upload' | 'note' | 'link'; text: string } | null>(null);
+	/** Where things added here go, as the dialogs say it. */
+	const here = $derived(data.dir ? `“${folderName}”` : 'the top level');
+
+	function openDialog(d: HTMLDialogElement | undefined) {
+		addError = null;
+		d?.showModal();
+	}
+	/** Submit, then close the form's dialog (if any) and clear it; on a failure, keep both and say why. */
+	const submitAdd =
+		(kind: 'upload' | 'note' | 'link'): SubmitFunction =>
+		() => {
+			adding = kind;
+			addError = null;
+			return async ({ result, formElement, update }) => {
+				adding = null;
+				if (result.type === 'failure') {
+					addError = { kind, text: String(result.data?.addError ?? 'That didn’t work.') };
+					return;
+				}
+				formElement.closest('dialog')?.close();
+				formElement.reset();
+				await update();
+			};
+		};
 
 	/** A link to this page with some settings changed; the others (view, type, folder, tags) carry over. */
 	function href(params: { kind?: string | null; dir?: string; flat?: boolean; tags?: string[] }) {
@@ -113,23 +148,18 @@
 	{/if}
 </div>
 
-{#if total === 0}
-	<div class="card empty">
-		<p>Your library is empty.</p>
-		<a href="/add">Add links, files, images or text</a>
-	</div>
-{:else}
-	{#if crumbs.length || !data.flat}
+{#if crumbs.length || !data.flat || total === 0}
 		<nav class="crumbs" aria-label="Folder">
 			<a href={href({ dir: '' })}>Library</a>
 			{#each crumbs as c (c.dir)}
 				<span class="muted">›</span>
 				<a href={href({ dir: c.dir })}>{c.name}</a>
 			{/each}
-			<!-- A link is written into this folder as a .link file; a note can be shown in any folder. -->
+			<!-- Uploads, notes (Markdown files) and links (.link files) go into this folder of data/managed. -->
 			<span class="add-here">
-				<a href="/add?folder={encodeURIComponent(data.dir)}#link">+ Link here</a>
-				<a href="/add?folder={encodeURIComponent(data.dir)}#paste">+ Note here</a>
+				<button class="link" disabled={!!adding} onclick={() => fileInput?.click()}>{adding === 'upload' ? 'Uploading…' : '+ Upload here'}</button>
+				<button class="link" disabled={!!adding} onclick={() => openDialog(noteDialog)}>+ Note here</button>
+				<button class="link" disabled={!!adding} onclick={() => openDialog(linkDialog)}>+ Link here</button>
 				<button class="link" onclick={() => (naming = !naming)}>+ Folder here</button>
 				{#if data.dir}
 					<form
@@ -165,6 +195,7 @@
 		</form>
 	{/if}
 	{#if error}<p class="error small">{error}</p>{/if}
+	{#if addError?.kind === 'upload'}<pre class="error small">{addError.text}</pre>{/if}
 	{#if data.strayLinks.length}
 		<div class="stray small" role="note">
 			<p>
@@ -179,7 +210,12 @@
 		</div>
 	{/if}
 
-	{#if !data.folders.length && !data.items.length}
+	{#if total === 0 && !data.folders.length}
+		<div class="card empty">
+			<p>Your library is empty.</p>
+			<p class="muted small">Add files, notes and links with the + buttons above, or put files in <code>data/managed</code>.</p>
+		</div>
+	{:else if !data.folders.length && !data.items.length}
 		<p class="muted">
 			Nothing here{data.kind ? ` of type ${data.kind}` : ''}{data.tags.length ? ` tagged ${data.tags.join(' and ')}` : ''}.
 		</p>
@@ -226,7 +262,45 @@
 			{/each}
 		{/if}
 	{/if}
-{/if}
+
+<form bind:this={uploadForm} class="hidden" method="POST" action={action('upload')} enctype="multipart/form-data" use:enhance={submitAdd('upload')}>
+	<input type="hidden" name="dir" value={data.dir} />
+	<input bind:this={fileInput} type="file" name="files" multiple onchange={() => fileInput?.files?.length && uploadForm?.requestSubmit()} />
+</form>
+
+<dialog bind:this={noteDialog} class="add-dialog" aria-labelledby="note-title">
+	<form method="POST" action={action('note')} use:enhance={submitAdd('note')}>
+		<h2 id="note-title">New note in {here}</h2>
+		<input type="hidden" name="dir" value={data.dir} />
+		<input name="name" autocomplete="off" placeholder="Name (blank: its first line)" aria-label="Name" />
+		<textarea name="content" rows="12" placeholder="Markdown…" aria-label="Contents"></textarea>
+		<p class="muted small">Saved as a Markdown file in this folder of <code>data/managed</code>.</p>
+		{#if addError?.kind === 'note'}<pre class="error small">{addError.text}</pre>{/if}
+		<div class="buttons">
+			<button type="button" class="secondary" onclick={() => noteDialog?.close()}>Cancel</button>
+			<button disabled={!!adding}>{adding === 'note' ? 'Saving…' : 'Save note'}</button>
+		</div>
+	</form>
+</dialog>
+
+<dialog bind:this={linkDialog} class="add-dialog" aria-labelledby="link-title">
+	<form method="POST" action={action('link')} use:enhance={submitAdd('link')}>
+		<h2 id="link-title">New link in {here}</h2>
+		<input type="hidden" name="dir" value={data.dir} />
+		<input name="url" type="url" placeholder="https://…" aria-label="URL" required />
+		<input name="title" autocomplete="off" placeholder="Name (blank: the page’s title)" aria-label="Name" />
+		<p class="muted small">
+			Saved as a <code>.link</code> file in this folder of <code>data/managed</code>. The page is fetched
+			and its text indexed; one that can’t be fetched is added anyway, without its text. Images and
+			PDFs are saved as files of their own.
+		</p>
+		{#if addError?.kind === 'link'}<pre class="error small">{addError.text}</pre>{/if}
+		<div class="buttons">
+			<button type="button" class="secondary" onclick={() => linkDialog?.close()}>Cancel</button>
+			<button disabled={!!adding}>{adding === 'link' ? 'Fetching…' : 'Add link'}</button>
+		</div>
+	</form>
+</dialog>
 
 <style>
 	.stray {
@@ -277,4 +351,16 @@
 	section { margin-bottom: 2rem; }
 	h2 { font-size: 1.1rem; text-transform: capitalize; }
 	.empty { text-align: center; padding: 3rem 1rem; }
+	.hidden { display: none; }
+	.link:disabled { color: var(--muted); cursor: default; text-decoration: none; }
+	.add-dialog {
+		width: min(40rem, calc(100vw - 2rem)); padding: 1.25rem; border: 1px solid var(--border);
+		border-radius: var(--radius); background: var(--surface); color: var(--text);
+	}
+	.add-dialog::backdrop { background: rgb(0 0 0 / 0.35); }
+	.add-dialog form { display: flex; flex-direction: column; gap: 0.6rem; }
+	.add-dialog h2 { font-size: 1.05rem; margin: 0 0 0.2rem; text-transform: none; }
+	.add-dialog p { margin: 0; }
+	.add-dialog textarea { font-family: var(--mono, ui-monospace, monospace); resize: vertical; }
+	.add-dialog .buttons { display: flex; justify-content: flex-end; gap: 0.5rem; }
 </style>

@@ -92,6 +92,7 @@ function pending() {
 }
 
 export const load: PageServerLoad = async () => ({
+	indexing: (({ current, waiting, retrying, recent }) => ({ current, waiting, retrying, recent }))(syncStatus()),
 	pending: pending(),
 	retryAll: syncStatus().retryAll,
 	rules: rulesStatus(),
@@ -167,7 +168,7 @@ export const actions: Actions = {
 		} else {
 			await reconcileNow(); // indexes newly included files, this one among them
 			itemId = itemAt(path!)?.id;
-			if (itemId === undefined) return failed("It's included again but couldn't be indexed; see the Add page.");
+			if (itemId === undefined) return failed("It's included again but couldn't be indexed; see Indexing, above.");
 		}
 		return { action: 'restore' as const, key, restored: item?.title ?? basename(path!), href: `/item/${itemId}/` };
 	},

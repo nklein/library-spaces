@@ -19,7 +19,7 @@ file is for working on the code.
   - `ingest.ts` — chunking, embedding, `indexFile` (`.link` files too), SVG rendering/description.
   - `links.ts` — the `.link` file format, fetching pages, page text and icons.
   - `sync.ts` — watches `data/managed` and `data/unmanaged` (not inside symlinked folders),
-    indexes new and changed files, writes uploads, notes and `.link` files, follows moved files by hash, catches up at startup, applies index rules,
+    indexes new and changed files, writes uploads, notes (Markdown, into a folder) and `.link` files, follows moved files by hash, catches up at startup, applies index rules,
     reconciles on rule changes, restores removed items. All indexing goes through its `serialize`
     queue (one thing at a time: Ollama handles one request per model).
   - `rules.ts` — `data/index-rules.txt` parsing, watching, saving.
@@ -34,8 +34,10 @@ file is for working on the code.
 - `src/lib/components/SpaceView.svelte` — the canvas: tools, selection, arrows, the space dial
   and the blended transitions between spaces. Large; read the section comments.
 - `src/lib/browse.ts`, `arrows.ts`, `tags.ts`, `types.ts` — shared by server and browser.
-- `src/routes/` — `/` (Spaces/Grid/List/By type), `item/[id]`, `search` (+ `search/ask`
-  NDJSON stream), `add`, `controls` (pending retries, index rules, removed items), `spaces/[id]` (POST ops), `files/[id]` (serves files).
+- `src/routes/` — `/` (Spaces/Grid/List/By type; its actions add uploads, notes and links to
+  a folder), `item/[id]`, `search` (+ `search/ask` NDJSON stream), `controls` (indexing activity,
+  pending retries, index rules, removed items), `spaces/[id]` (POST ops), `files/[id]` (serves
+  files). `add` and `rules` only redirect.
 
 ## Conventions (SvelteKit 3 / Svelte 5)
 

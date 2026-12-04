@@ -5,6 +5,26 @@
 
 	let { data, form }: PageProps = $props();
 
+	// What indexing is doing: polled on its own, since reloading the page would lose rule edits.
+	let fresh = $state<typeof data.indexing | null>(null);
+	const indexing = $derived(fresh ?? data.indexing);
+	$effect(() => {
+		const id = setInterval(async () => {
+			const res = await fetch('/controls/indexing').catch(() => null);
+			if (res?.ok) fresh = await res.json();
+		}, 3000);
+		return () => clearInterval(id);
+	});
+	const statusLabel: Record<string, string> = {
+		ingested: 'Indexed',
+		unchanged: 'Unchanged',
+		moved: 'Moved',
+		failed: 'Failed',
+		retrying: 'Will retry',
+		excluded: 'Excluded',
+		removed: 'Removed'
+	};
+
 	// Editable copies (writable deriveds): keep unsaved edits across "Check", and follow the file
 	// again after a save or when the page data changes.
 	let text = $derived(form && 'text' in form && form.text !== undefined ? form.text : data.rules.text);
@@ -51,6 +71,34 @@
 {/snippet}
 
 <h1>Controls</h1>
+
+<section class="indexing" id="indexing">
+	<h2>Indexing</h2>
+	<p class="small">
+		{#if indexing.current}
+			Working on <strong>{indexing.current}</strong>{#if indexing.waiting}, {indexing.waiting} more waiting{/if}.
+		{:else if indexing.waiting}
+			{indexing.waiting} waiting.
+		{:else}
+			Nothing waiting.
+		{/if}
+		{#if indexing.retrying.length}<span class="muted">Retrying: {indexing.retrying.join(', ')}</span>{/if}
+	</p>
+	{#if indexing.recent.length}
+		<details>
+			<summary class="small">Recently</summary>
+			<ul class="events">
+				{#each indexing.recent as e, i (i)}
+					<li>
+						<span class="kind status-{e.status}">{statusLabel[e.status]}</span>
+						{#if e.itemId}<a href="/item/{e.itemId}/">{e.path}</a>{:else}<span>{e.path}</span>{/if}
+						{#if e.message}<span class="muted">{e.message}</span>{/if}
+					</li>
+				{/each}
+			</ul>
+		</details>
+	{/if}
+</section>
 
 <section class="pending" id="pending">
 	<h2>Waiting to be indexed</h2>
@@ -214,6 +262,13 @@
 	.removed { margin-top: 2.5rem; }
 	.removed h2, h2 { font-size: 1.1rem; }
 	.pending { margin-bottom: 2rem; }
+	.indexing { margin-bottom: 2rem; }
+	.indexing p { margin: 0 0 0.4rem; }
+	.small { font-size: 0.85rem; }
+	.events { list-style: none; padding: 0; margin: 0.4rem 0 0; display: flex; flex-direction: column; gap: 0.35rem; font-size: 0.85rem; }
+	.events li { display: flex; gap: 0.5rem; align-items: baseline; flex-wrap: wrap; overflow-wrap: anywhere; }
+	.status-failed { color: var(--danger); border-color: var(--danger); }
+	.status-ingested { color: var(--accent); border-color: var(--accent); }
 	.pending p { margin: 0 0 0.6rem; }
 	.removed-list { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 0.6rem; }
 	.removed-list li { display: flex; gap: 1rem; align-items: center; justify-content: space-between; padding: 0.7rem 1rem; }
@@ -234,6 +289,5 @@
 	.result { margin-top: 1rem; overflow-wrap: anywhere; }
 	.paths { font-size: 0.85rem; max-height: 20rem; overflow: auto; }
 	.rescan { display: flex; gap: 0.75rem; align-items: center; flex-wrap: wrap; margin-top: 1.5rem; }
-	.small { font-size: 0.85rem; }
 	code { font-size: 0.85em; overflow-wrap: anywhere; }
 </style>

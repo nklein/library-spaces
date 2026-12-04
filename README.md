@@ -74,11 +74,14 @@ in Docker, hosted models, getting files in and out, backups, and keeping it priv
     removed item for good (with its places on spaces) along with its file and rule. Files in
     `data/unmanaged/` are never deleted; for them the button is Forget, which drops the item but
     keeps the rule, with a "Forgotten" comment, so the file stays excluded but leaves the list.
-- **Add** (`/add`): shows indexing activity. Uploads are saved in `data/managed/` and indexed like
-  anything put there by hand.
-  Pasted text is saved as a file in `data/managed/notes/` and indexed like any other file.
+- **Adding** happens in the library's folders: "+ Upload here" saves files in that folder of
+  `data/managed/` (replacing a file of the same name there, into the same item) and indexes them
+  like anything put there by hand. "+ Note here" asks for a name and the note's Markdown and saves
+  it there as a `.md` file (named after its first line if left unnamed; numbered if the name is
+  taken). "+ Link here" asks for a URL and writes a link file (below). The Controls page shows
+  what indexing is doing.
 - **Links** are `.link` files: front matter like a Markdown file's (`title`, `cover`, `tags`),
-  then the URL. Add writes one into the chosen folder of `data/managed/`, named after the URL's
+  then the URL. "+ Link here" writes one into the folder in `data/managed/`, named after the URL's
   host and path (`en.wikipedia.org-wiki-Kissing_number.link`), with the given name or the page's
   title, and the page's own icon (an `apple-touch-icon`, or its largest `icon`) as the cover if it
   declares one. Edit, rename or move them like any file. The page is fetched and its text indexed
@@ -108,11 +111,11 @@ in Docker, hosted models, getting files in and out, backups, and keeping it priv
   folder; the Folders switch turns that off to show everything at and below the current folder.
   Everything is listed by title, A–Z, numbers by value and ignoring a leading "The", "A" or
   "An" ("The Complete Stories" goes under C).
-  Notes can be *shown* in any folder (a virtual folder kept in the database; a note's file stays
-  in `data/managed/notes/`): set it on the Add form, with "+ Note here" in a folder, or "Shown in
-  folder" on the item page. "+ Link here" writes the link's file into the folder. Folders exist as
-  long as something appears in them, or when made with "+ Folder here" (virtual: no directory is
-  made on disk until a link is added there). "Remove folder" removes a folder and everything in it, like "Remove from
+  Notes from before they were saved into folders live in `data/managed/notes/`; those can be
+  *shown* in another folder (a virtual folder kept in the database; the file stays put) with
+  "Shown in folder" on the item page. Folders exist as long as something appears
+  in them, or when made with "+ Folder here" (virtual: no directory is made on disk until
+  something is added there). "Remove folder" removes a folder and everything in it, like "Remove from
   library": one exclude rule covers its files, and the Controls page lists it as one entry to
   Restore, Delete (which also deletes its directory in `data/managed/`) or Forget (for folders with
   anything in `data/unmanaged/`: what's in `data/managed/` is deleted, nothing else is touched). The 📁

@@ -14,6 +14,7 @@ import { error, fail, redirect } from '@sveltejs/kit';
 import { cleanFolder } from '#lib/browse.ts';
 import { cleanTags, hasAllTags, tagOptions } from '#lib/tags.ts';
 import { ensureFolder, folderItem, managedSymlinks, removeFolder } from '#lib/server/folders.ts';
+import { saveLink, saveNote, saveUpload, type SyncEvent } from '#lib/server/sync.ts';
 import type { Actions, PageServerLoad } from './$types';
 
 const VIEWS = ['spaces', 'grid', 'list', 'kinds'] as const;
@@ -80,7 +81,54 @@ export const load: PageServerLoad = ({ url }) => {
 	return { view, kind, dir, flat, tags, tagOptions: options, folders, items, counts, strayLinks };
 };
 
+const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/** What a save that went through the index says when it didn't make an item. */
+const notIndexed = (r: SyncEvent) =>
+	`Saved as data/${r.path} but not indexed: ${r.status}${r.message ? ` (${r.message})` : ''}.`;
+
 export const actions: Actions = {
+	/** "+ Upload here": files saved in this folder of data/managed and indexed, as if put there by hand. */
+	upload: async ({ request }) => {
+		const form = await request.formData();
+		const dir = cleanFolder(String(form.get('dir') ?? ''));
+		const files = form.getAll('files').filter((f): f is File => f instanceof File && f.size > 0);
+		if (!files.length) return fail(400, { addError: 'Choose at least one file (empty files can’t be indexed).' });
+		const problems: string[] = [];
+		for (const f of files) {
+			try {
+				const r = await saveUpload(f, dir);
+				if (!['ingested', 'unchanged', 'moved'].includes(r.status)) problems.push(`${f.name}: ${notIndexed(r)}`);
+			} catch (e) {
+				problems.push(`${f.name}: ${message(e)}`);
+			}
+		}
+		if (problems.length) return fail(500, { addError: problems.join('\n') });
+	},
+	/** "+ Note here": a Markdown file in this folder of data/managed. */
+	note: async ({ request }) => {
+		const form = await request.formData();
+		const dir = cleanFolder(String(form.get('dir') ?? ''));
+		let r: SyncEvent;
+		try {
+			r = await saveNote(dir, String(form.get('name') ?? ''), String(form.get('content') ?? ''));
+		} catch (e) {
+			return fail(500, { addError: message(e) });
+		}
+		if (!r.itemId) return fail(500, { addError: notIndexed(r) });
+	},
+	/** "+ Link here": a .link file in this folder of data/managed, its page fetched and indexed. */
+	link: async ({ request }) => {
+		const form = await request.formData();
+		const dir = cleanFolder(String(form.get('dir') ?? ''));
+		const url = String(form.get('url') ?? '').trim();
+		if (!/^https?:\/\//i.test(url)) return fail(400, { addError: 'Enter an http(s) URL.' });
+		try {
+			await saveLink(url, String(form.get('title') ?? '').trim() || undefined, dir);
+		} catch (e) {
+			return fail(500, { addError: message(e) });
+		}
+	},
 	/** A new (empty) folder inside the one being shown. */
 	newFolder: async ({ request }) => {
 		const form = await request.formData();

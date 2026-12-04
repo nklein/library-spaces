@@ -667,15 +667,20 @@ export async function saveUpload(file: File, folder = ''): Promise<SyncEvent> {
 	});
 }
 
-const NOTES = 'notes';
-
 /**
- * Save pasted text as a file under data/managed/notes/ and index it like any other file.
- * `fileName` is made safe and, if taken, numbered: "idea.md", "idea 2.md", ...
+ * Save a note as a Markdown file in `folder` of data/managed and index it like any other file.
+ * Named `name` (blank: the note's first line), with `.md` added unless it ends so, and numbered if
+ * taken: "idea.md", "idea 2.md", ... An empty note gets its name as a heading, since an empty
+ * file can't be indexed.
  */
-export async function saveNote(fileName: string, text: string): Promise<SyncEvent> {
-	const safe = fileName.replace(/[/\\:\0]/g, '-').replace(/^\.+/, '').trim() || 'note.txt';
-	return saveUpload(new File([text], await freeName(NOTES, safe)), NOTES);
+export async function saveNote(folder: string, name: string, text: string): Promise<SyncEvent> {
+	const firstLine = text.split('\n').map((l) => l.replace(/^#+\s*/, '').trim()).find(Boolean) ?? '';
+	let base = (name.trim() || firstLine.slice(0, 60).trim() || 'note').replace(/[/\\:\0]/g, '-').replace(/^\.+/, '').trim() || 'note';
+	if (!/\.md$/i.test(base)) base += '.md';
+	const title = base.replace(/\.md$/i, '');
+	await managedFolder(folder);
+	const file = await freeName(folder, base);
+	return saveUpload(new File([text.trim() ? text : `# ${title}\n`], file), folder);
 }
 
 /**
