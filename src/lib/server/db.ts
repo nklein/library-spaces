@@ -163,10 +163,10 @@ const reindexHint = () =>
  */
 export function checkEmbedModel() {
 	const stored = getMeta('embed_model');
-	if (stored && stored !== normalizeModel(config.embedModel))
+	if (stored && stored !== normalizeModel(config.embed.model))
 		throw new Error(
 			`This library was indexed with embedding model "${stored}", but EMBED_MODEL is ` +
-				`"${config.embedModel}". ${reindexHint()}`
+				`"${config.embed.model}". ${reindexHint()}`
 		);
 }
 
@@ -180,14 +180,14 @@ export function ensureVectorTable(dims: number) {
 				`Index was built with ${storedDims}-dim embeddings but the model returned ${dims}. ${reindexHint()}`
 			);
 		// Libraries indexed before the model name was recorded: adopt the current model.
-		if (!getMeta('embed_model')) setMeta('embed_model', normalizeModel(config.embedModel));
+		if (!getMeta('embed_model')) setMeta('embed_model', normalizeModel(config.embed.model));
 		return;
 	}
 	const create = db.transaction(() => {
 		db.exec(`CREATE VIRTUAL TABLE IF NOT EXISTS vec_chunks USING vec0(
 			chunk_id INTEGER PRIMARY KEY, embedding float[${dims}] distance_metric=cosine)`);
 		setMeta('embed_dims', String(dims));
-		setMeta('embed_model', normalizeModel(config.embedModel));
+		setMeta('embed_model', normalizeModel(config.embed.model));
 	});
 	create();
 }

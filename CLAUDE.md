@@ -26,6 +26,8 @@ file is for working on the code.
   - `folders.ts` — folder items (empty folders, folder cards), removing/restoring whole folders.
   - `search.ts` — hybrid retrieval (keyword lines via FTS5 + embeddings) and streamed answers.
   - `spaces.ts` — spaces, cards, arrows; `applySpaceOp` handles the canvas's saves.
+  - `models.ts` — embeddings, streamed answers and image descriptions, through Ollama's API or an
+    OpenAI-compatible one (`CHAT_API`, `EMBED_API`).
   - `migrate.ts` — one-off data migrations run at startup from `hooks.server.ts`.
   - `paths.ts` — `data/` paths; `within()` guards against escaping them; `locateFile` finds an
     item's file in its tree.

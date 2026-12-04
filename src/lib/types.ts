@@ -80,7 +80,7 @@ export type AskEvent =
 	| { type: 'token'; text: string }
 	| {
 			type: 'done';
-			/** Prompt tokens Ollama actually processed (prompt_eval_count). */
+			/** Prompt tokens the model actually processed (Ollama skips a cached prefix). */
 			promptTokens?: number;
 			answerTokens?: number;
 			/** Time spent reading the prompt, then generating, in seconds. */

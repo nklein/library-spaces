@@ -1,5 +1,5 @@
 import { checkEmbedModel, db, ensureVectorTable, hasVectorTable } from './db';
-import { cancellableChatClient, embed } from './ollama';
+import { embed, streamChat } from './models';
 import { config } from './config';
 import { readItemFile } from './ingest';
 import type { FileRef } from './paths';
@@ -312,7 +312,6 @@ const SYSTEM_PROMPT =
 	'passages close in meaning. Cite sources like [1]. When asked where something is, give the file ' +
 	'path and line number (or page, for PDFs). If the sources do not contain the answer, say so.';
 
-const NS_PER_SECOND = 1e9;
 
 /** "p. 4" or "pp. 4-5". */
 const pageLabel = (p: { start: number; end: number }) =>
@@ -330,7 +329,7 @@ function describe(s: SearchHit, i: number): string {
 /**
  * Retrieval-augmented answer from the best-matching sources, streamed as events: sources first,
  * then answer tokens as they are generated, then token counts and timings.
- * Aborting `signal` stops generation in Ollama too.
+ * Aborting `signal` stops generation on the model server too.
  */
 export async function* streamAnswer(question: string, signal: AbortSignal): AsyncGenerator<AskEvent> {
 	const sources = await search(question);
@@ -341,34 +340,18 @@ export async function* streamAnswer(question: string, signal: AbortSignal): Asyn
 		return;
 	}
 
-	if (signal.aborted) return; // superseded while searching: don't queue work in Ollama
+	if (signal.aborted) return; // superseded while searching: don't queue work for the model
 
 	const context = sources.map(describe).join('\n\n---\n\n');
-	const stream = await cancellableChatClient(signal).chat({
-		model: config.chatModel,
-		stream: true,
-		think: false, // gemma4 is a thinking model; skip reasoning for faster replies
-		messages: [
-			{ role: 'system', content: SYSTEM_PROMPT },
-			{ role: 'user', content: `Sources:\n\n${context}\n\nQuestion: ${question}` }
-		]
-	});
-	const stop = () => stream.abort();
-	signal.addEventListener('abort', stop, { once: true });
-	try {
-		for await (const part of stream) {
-			if (part.message.content) yield { type: 'token', text: part.message.content };
-			if (part.done)
-				yield {
-					type: 'done',
-					promptTokens: part.prompt_eval_count,
-					answerTokens: part.eval_count,
-					readSeconds: part.prompt_eval_duration / NS_PER_SECOND,
-					writeSeconds: part.eval_duration / NS_PER_SECOND
-				};
+	const messages = [
+		{ role: 'system' as const, content: SYSTEM_PROMPT },
+		{ role: 'user' as const, content: `Sources:\n\n${context}\n\nQuestion: ${question}` }
+	];
+	for await (const part of streamChat(messages, signal)) {
+		if ('text' in part) yield { type: 'token', text: part.text };
+		else {
+			const { done: _, ...stats } = part;
+			yield { type: 'done', ...stats };
 		}
-	} finally {
-		signal.removeEventListener('abort', stop);
-		stream.abort(); // no-op if finished; stops Ollama if the consumer bailed out early
 	}
 }

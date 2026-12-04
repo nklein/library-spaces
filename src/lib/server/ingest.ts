@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises';
 import { basename, extname } from 'node:path';
 import { promisify } from 'node:util';
 import { checkEmbedModel, db, ensureVectorTable, getItemByPath, hasVectorTable, setItemTags } from './db';
-import { describeImage, embed } from './ollama';
+import { describeImage, embed } from './models';
 import { locateFile, type FileRef } from './paths';
 import type { Item, ItemKind, Tree } from '#lib/types.ts';
 import { cleanTags } from '#lib/tags.ts';

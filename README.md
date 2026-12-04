@@ -173,7 +173,7 @@ no dependencies beyond Node.
   though they no longer get StoryGraph's changes; the tool keeps hashes of what it wrote in
   `<out-dir>/.written.json` to tell.
 
-Key files: `src/lib/server/{sync,folders,rules,ingest,search,render,db,migrate,ollama,paths}.ts`, settings in `src/env.ts`.
+Key files: `src/lib/server/{sync,folders,rules,ingest,search,render,db,migrate,models,paths}.ts`, settings in `src/env.ts`.
 
 ## Configuration
 
@@ -183,10 +183,12 @@ Environment variables (declared in `src/env.ts`, put them in `.env`):
 | --- | --- | --- |
 | `CHAT_MODEL` | `gemma4-12b-128k:latest` | e.g. `gemma4:cloud` after `ollama signin` for a larger, faster model |
 | `EMBED_MODEL` | `embeddinggemma` | recorded in the database; switching models is refused until you delete `data/library.db` to re-index |
-| `OLLAMA_HOST` | `http://localhost:11434` | used for embeddings, and for chat unless `CHAT_BASE_URL` is set |
-| `CHAT_BASE_URL` | (`OLLAMA_HOST`) | Ollama-API server for chat only, e.g. `https://ollama.com` (use names like `gemma4:31b` there) |
-| `CHAT_API_KEY` | (`OLLAMA_API_KEY`) | bearer key for `CHAT_BASE_URL` |
-| `OLLAMA_API_KEY` | (empty) | only for calling `https://ollama.com` directly |
+| `OLLAMA_HOST` | `http://localhost:11434` | the server for any model without a base URL of its own |
+| `OLLAMA_API_KEY` | (empty) | bearer key for `OLLAMA_HOST`, e.g. when it is `https://ollama.com` |
+| `CHAT_API`, `EMBED_API` | `ollama` | `openai` for an OpenAI-compatible service (OpenRouter, Together, a hosted vLLM, …) |
+| `CHAT_BASE_URL`, `EMBED_BASE_URL` | (`OLLAMA_HOST`) | each model's own server; for `openai`, include the version path (`https://openrouter.ai/api/v1`). Left empty with `openai`, it is `OLLAMA_HOST/v1`, Ollama's own OpenAI endpoint |
+| `CHAT_API_KEY`, `EMBED_API_KEY` | (`OLLAMA_API_KEY` if no base URL) | bearer key for that server |
+| `CHAT_REASONING_EFFORT` | `none` | with `CHAT_API=openai`, sent as `reasoning_effort` so thinking models answer without reasoning first; set it empty if a service rejects it |
 | `DATA_DIR` | `data` | |
 
 ## Notes
