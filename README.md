@@ -43,10 +43,16 @@ Open http://localhost:5180.
   - Files that can't be read (binary, not UTF-8, empty, broken links) stay where they are, with a
     `<managed|unmanaged>/<path>.error` note in `data/failures/`; they're tried again when they change. Temporary errors
     (e.g. Ollama not running) are retried every 30 s, up to 3 attempts.
+  - Any other file that fails still shows in the library, without its text, and its page says why
+    and has a Retry button (a file that was indexed before keeps its earlier text). When the model
+    server was at fault (unreachable, key refused, out of credit), the file is counted on the
+    Controls page, which has one Retry all button. Nothing is retried on its own until it changes.
   - `data/files/` is retired: at startup it becomes `data/managed/`, each symlink in it moves to the
     same path in `data/unmanaged/`, and each link becomes a `.link` file (keeping its item and its
     places on spaces). Likewise `data/inbox/`: anything left in it moves to `data/managed/`.
-- **Rules** (`/rules`, or edit `data/index-rules.txt` directly): decide what gets indexed. One rule
+- **Controls** (`/controls`): files waiting for the model server (above), the index rules, and
+  what was removed from the library.
+- **Index rules** (on the Controls page, or edit `data/index-rules.txt` directly): decide what gets indexed. One rule
   per line, `include|exclude name|regex <pattern>`:
   - `name` matches a file or folder name exactly, at any depth (`exclude name node_modules`).
   - `regex` is a JavaScript regex tested against the path (the same in either folder); folder paths end with
@@ -60,7 +66,7 @@ Open http://localhost:5180.
   - The page can check rules before saving: errors by line, what would be removed, and why a given
     path is included or excluded. "Remove from library" adds an exact-path exclude rule and
     takes the item out of the index, but keeps it (with its places on spaces, arrows and folder);
-    the Rules page lists removed items with a Restore button, which deletes the rule and indexes
+    the Controls page lists removed items with a Restore button, which deletes the rule and indexes
     the item again into the same item. Deleting the rule by hand restores it too. Delete drops a
     removed item for good (with its places on spaces) along with its file and rule. Files in
     `data/unmanaged/` are never deleted; for them the button is Forget, which drops the item but
@@ -104,7 +110,7 @@ Open http://localhost:5180.
   folder" on the item page. "+ Link here" writes the link's file into the folder. Folders exist as
   long as something appears in them, or when made with "+ Folder here" (virtual: no directory is
   made on disk until a link is added there). "Remove folder" removes a folder and everything in it, like "Remove from
-  library": one exclude rule covers its files, and the Rules page lists it as one entry to
+  library": one exclude rule covers its files, and the Controls page lists it as one entry to
   Restore, Delete (which also deletes its directory in `data/managed/`) or Forget (for folders with
   anything in `data/unmanaged/`: what's in `data/managed/` is deleted, nothing else is touched). The 📁
   panel on a space can put a folder itself on the space as a card; double-click it to open the

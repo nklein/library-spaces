@@ -11,7 +11,7 @@
 		{ href: '/', label: 'Library' },
 		{ href: '/search', label: 'Search & ask' },
 		{ href: '/add', label: 'Add' },
-		{ href: '/rules', label: 'Rules' }
+		{ href: '/controls', label: 'Controls' }
 	];
 </script>
 

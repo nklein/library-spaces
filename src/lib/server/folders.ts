@@ -68,7 +68,7 @@ const filesElsewhere = (items: Item[], path: string) =>
 /**
  * "Remove from library" for a whole folder: everything in it is removed (kept, restorable, like a
  * single item), and one exclude rule covers its files on disk, including any added later. Its
- * folder item records the removal for the Rules page.
+ * folder item records the removal for the Controls page.
  */
 export async function removeFolder(path: string): Promise<number> {
 	ensureFolder(path);
@@ -82,7 +82,7 @@ export async function removeFolder(path: string): Promise<number> {
 	return items.length;
 }
 
-/** Removed folders, for the Rules page: each with the removed items in it. */
+/** Removed folders, for the Controls page: each with the removed items in it. */
 export function removedFolders(): { folder: Item; path: string; items: Item[] }[] {
 	const folders = (db.prepare(`SELECT * FROM items WHERE kind = 'folder' AND removed_at IS NOT NULL`).all() as Item[])
 		.map((f) => ({ folder: f, path: folderPathOf(f) }))

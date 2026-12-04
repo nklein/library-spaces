@@ -92,6 +92,9 @@ if (!itemColumns.has('folder')) db.exec(`ALTER TABLE items ADD COLUMN folder TEX
 if (!itemColumns.has('removed_at')) db.exec(`ALTER TABLE items ADD COLUMN removed_at TEXT`);
 // Why a link isn't indexed (see Item.unindexed in types.ts).
 if (!itemColumns.has('unindexed')) db.exec(`ALTER TABLE items ADD COLUMN unindexed TEXT`);
+// Why the file's last indexing failed, and whether trying again could help (see types.ts).
+if (!itemColumns.has('index_error')) db.exec(`ALTER TABLE items ADD COLUMN index_error TEXT`);
+if (!itemColumns.has('index_retry')) db.exec(`ALTER TABLE items ADD COLUMN index_retry INTEGER`);
 // The size and modification time (ms) of the file as indexed: a file that still matches both is
 // taken as unchanged without reading it (see syncFile in sync.ts).
 if (!itemColumns.has('file_size')) db.exec(`ALTER TABLE items ADD COLUMN file_size INTEGER`);

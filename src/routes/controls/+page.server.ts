@@ -2,7 +2,7 @@ import { fail } from '@sveltejs/kit';
 import { lstat, unlink } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { db, deleteItem, getItem, getItemByPath, listRemovedItems } from '#lib/server/db.ts';
-import { reconcileNow, restoreRemoved, syncStatus } from '#lib/server/sync.ts';
+import { pendingRetries, reconcileNow, restoreRemoved, retryPending, syncStatus } from '#lib/server/sync.ts';
 import {
 	explain,
 	forgetRemovedPath,
@@ -14,7 +14,7 @@ import {
 	unexcludeExactPath
 } from '#lib/server/rules.ts';
 import { dropFolder, folderOwned, removedFolders, restoreFolder } from '#lib/server/folders.ts';
-import { ownedFile, paths, shownPath, TREES, within } from '#lib/server/paths.ts';
+import { locateFileSync, ownedFile, paths, shownPath, TREES, within } from '#lib/server/paths.ts';
 import type { Tree } from '#lib/types.ts';
 import { dropThumbnails } from '#lib/server/thumbs.ts';
 import type { Actions, PageServerLoad } from './$types';
@@ -81,7 +81,19 @@ async function removedList() {
 	return [...folders, ...kept, ...older];
 }
 
+/** Files waiting for the model server: how many, a few of them, and the latest reason. */
+function pending() {
+	const items = pendingRetries().filter((i) => locateFileSync(i) !== null);
+	return {
+		count: items.length,
+		some: items.slice(-5).reverse().map((i) => ({ id: i.id, title: i.title })),
+		why: items.at(-1)?.index_error ?? null
+	};
+}
+
 export const load: PageServerLoad = async () => ({
+	pending: pending(),
+	retryAll: syncStatus().retryAll,
 	rules: rulesStatus(),
 	reconcile: syncStatus().reconcile,
 	removed: await removedList()
@@ -202,5 +214,9 @@ export const actions: Actions = {
 	rescan: async () => {
 		void reconcileNow();
 		return { action: 'rescan' as const, started: true };
+	},
+	/** Try every file the model server failed on again (in the background). */
+	retry: async () => {
+		return { action: 'retry' as const, retrying: retryPending() };
 	}
 };

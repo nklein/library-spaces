@@ -89,10 +89,10 @@ export const actions: Actions = {
 		const dir = cleanFolder(String(form.get('dir') ?? ''));
 		const path = dir ? `${dir}/${name}` : name;
 		if (folderItem(path)?.removed_at)
-			return fail(400, { folderError: `A folder named "${name}" was removed; restore it on the Rules page.` });
+			return fail(400, { folderError: `A folder named "${name}" was removed; restore it on the Controls page.` });
 		ensureFolder(path);
 	},
-	/** "Remove from library" for a whole folder; restorable from the Rules page. */
+	/** "Remove from library" for a whole folder; restorable from the Controls page. */
 	removeFolder: async ({ request, url }) => {
 		const dir = cleanFolder(String((await request.formData()).get('dir') ?? ''));
 		if (!dir) return fail(400, { folderError: 'The top level of the library can’t be removed.' });

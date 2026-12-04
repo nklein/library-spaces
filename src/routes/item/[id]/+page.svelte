@@ -80,7 +80,7 @@
 		{/if}
 		<p class="muted small">
 			{#if data.file}<code>{data.file.location}</code> · {/if}
-			{#if item.unindexed}Added {item.created_at}{:else}Indexed {item.indexed_at ?? item.created_at}{/if}
+			{#if item.unindexed || !item.indexed_at}Added {item.created_at}{:else}Indexed {item.indexed_at ?? item.created_at}{/if}
 			{#if item.sha256}· <span title="SHA-256 of the indexed bytes: {item.sha256}">sha256 {item.sha256.slice(0, 12)}…</span>{/if}
 		</p>
 		<div class="tag-row small">
@@ -96,7 +96,7 @@
 			/>
 		</div>
 		{#if tagError}<p class="error small">{tagError}</p>{/if}
-		{#if data.fileStatus === 'changed'}
+		{#if data.fileStatus === 'changed' && !item.index_error}
 			<form method="POST" action="?/reindex" class="notice small" use:enhance>
 				The file has changed since it was indexed.
 				<button class="secondary">Re-index</button>
@@ -139,9 +139,27 @@
 				<button class="secondary" disabled={refetching}>{refetching ? 'Fetching…' : 'Fetch again'}</button>
 			</form>
 		{/if}
+		{#if item.index_error && !item.removed_at}
+			<form
+				method="POST"
+				action="?/reindex"
+				class="notice small"
+				use:enhance={() => {
+					refetching = true;
+					return async ({ update }) => {
+						await update();
+						refetching = false;
+					};
+				}}
+			>
+				{#if !item.indexed_at}Not indexed: {item.index_error}.{:else}Re-indexing failed: {item.index_error}. The text
+					indexed before is kept.{/if}
+				<button class="secondary" disabled={refetching}>{refetching ? 'Trying…' : 'Retry'}</button>
+			</form>
+		{/if}
 		{#if item.removed_at}
 			<p class="notice small error">
-				Removed from library {item.removed_at.slice(0, 10)}. <a href="/rules#removed">Restore it on the Rules page</a>.
+				Removed from library {item.removed_at.slice(0, 10)}. <a href="/controls#removed">Restore it on the Controls page</a>.
 			</p>
 		{/if}
 		{#if data.movable}

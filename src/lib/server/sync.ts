@@ -4,7 +4,8 @@ import { basename, dirname, extname, join, relative, resolve, sep } from 'node:p
 import type { Item, Tree } from '#lib/types.ts';
 import { config } from './config';
 import { db, deleteItem, getItem, getItemByPath, getMeta, setMeta } from './db';
-import { addItem, detectKind, indexFetchedLink, indexFile, sha256, UnsupportedFileError } from './ingest';
+import { addItem, detectKind, indexFetchedLink, indexFile, markIndexFailed, sha256, UnsupportedFileError } from './ingest';
+import { ModelError } from './models';
 import { fetchUrl, htmlToText, linkFileName, linkFileText, pageIcon } from './links';
 import { inTree, locateFile, paths, shownPath, TREES, within } from './paths';
 import { excludesEntry, explain, onRulesChanged, rules, watchRules } from './rules';
@@ -67,7 +68,9 @@ const state = {
 	recent: [] as SyncEvent[],
 	attempts: new Map<string, number>(),
 	lastSync: null as string | null,
-	reconcile: null as null | { at: string; removed: number; added: number; running: boolean }
+	reconcile: null as null | { at: string; removed: number; added: number; running: boolean },
+	/** The Controls page's "Retry all": how far it got, and why it stopped early, if it did. */
+	retryAll: null as null | { running: boolean; total: number; done: number; stopped: string | null }
 };
 
 function record(e: Omit<SyncEvent, 'at'>) {
@@ -148,6 +151,17 @@ function stamp(itemId: number, st: Stats) {
 	db.prepare(`UPDATE items SET file_size = ?, file_mtime = ? WHERE id = ?`).run(st.size, st.mtimeMs, itemId);
 }
 
+/**
+ * Put a failure on the file's item (made if need be, so the file shows up with the reason), and
+ * stamp it: it isn't tried again until it changes, or from the item page or the Controls page.
+ */
+async function failedItem(tree: Tree, rel: string, abs: string, e: unknown) {
+	const st = await stat(abs).catch(() => null);
+	const hash = await readFile(abs).then((b) => sha256(new Uint8Array(b)), () => null);
+	const id = markIndexFailed(tree, rel, hash, e);
+	if (id !== null && st) stamp(id, st);
+}
+
 /** Index one file: `rel` in `tree`, found at `abs` (possibly through links). */
 async function ingestOne(tree: Tree, rel: string, abs: string): Promise<'ok' | 'retry' | 'failed'> {
 	// The rules may have changed since this file was queued (e.g. while a big folder is indexing).
@@ -180,6 +194,7 @@ async function ingestOne(tree: Tree, rel: string, abs: string): Promise<'ok' | '
 		state.attempts.delete(key);
 		const text = attempt > 1 ? `Gave up after ${attempt} attempts: ${message(e)}` : message(e);
 		await writeFailureNote(tree, rel, text);
+		await failedItem(tree, rel, abs, e);
 		record({ path: key, status: 'failed', message: text });
 		return 'failed';
 	} finally {
@@ -563,11 +578,51 @@ export function reindexItem(item: Item, refetch = false): Promise<void> {
 		if (!found || !item.file_path) throw new Error(`${shownPath(item.tree, item.file_path ?? '')} is missing.`);
 		const st = await stat(found.abs);
 		const tree = item.tree ?? 'managed';
-		const r = await indexFile(tree, item.file_path, found.abs, { refetch });
-		stamp(r.itemId, st);
-		await clearFailureNote(tree, item.file_path);
-		record({ path: keyOf(tree, item.file_path), status: r.changed ? 'ingested' : 'unchanged', itemId: r.itemId });
+		const key = keyOf(tree, item.file_path);
+		try {
+			const r = await indexFile(tree, item.file_path, found.abs, { refetch });
+			stamp(r.itemId, st);
+			await clearFailureNote(tree, item.file_path);
+			record({ path: key, status: r.changed ? 'ingested' : 'unchanged', itemId: r.itemId });
+		} catch (e) {
+			await failedItem(tree, item.file_path, found.abs, e);
+			record({ path: key, status: 'failed', message: message(e) });
+			throw e;
+		}
 	});
+}
+
+/** Files whose indexing failed because of the model server, so trying again could work. */
+export function pendingRetries(): Item[] {
+	return db
+		.prepare(`SELECT * FROM items WHERE index_retry = 1 AND removed_at IS NULL AND file_path IS NOT NULL ORDER BY id`)
+		.all() as Item[];
+}
+
+/**
+ * Try every pending file again, one at a time, in the background. Stops at the first failure
+ * that's the model server's again: the rest would only fail the same way.
+ */
+export function retryPending(): number {
+	const items = pendingRetries();
+	if (state.retryAll?.running || !items.length) return 0;
+	const run: NonNullable<typeof state.retryAll> = { running: true, total: items.length, done: 0, stopped: null };
+	state.retryAll = run;
+	void (async () => {
+		for (const item of items) {
+			try {
+				await reindexItem(item);
+			} catch (e) {
+				if (e instanceof ModelError) {
+					run.stopped = message(e);
+					break;
+				}
+			}
+			run.done++;
+		}
+		run.running = false;
+	})();
+	return items.length;
 }
 
 // ---- Uploads, notes, links: files the library writes, in data/managed ----
@@ -675,6 +730,7 @@ export function syncStatus() {
 		retrying: [...state.attempts.keys()],
 		recent: state.recent.slice(0, 20),
 		lastSync: state.lastSync,
-		reconcile: state.reconcile
+		reconcile: state.reconcile,
+		retryAll: state.retryAll
 	};
 }

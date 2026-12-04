@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
+	import { invalidateAll } from '$app/navigation';
 	import type { PageProps } from './$types';
 
 	let { data, form }: PageProps = $props();
@@ -49,7 +50,42 @@
 	<button type="button" class="line-link" title="Show line {n} in the rules" onclick={() => showLine(n)}>line {n}</button>
 {/snippet}
 
-<h1>Index rules</h1>
+<h1>Controls</h1>
+
+<section class="pending" id="pending">
+	<h2>Waiting to be indexed</h2>
+	{#if data.retryAll?.running}
+		<p class="card result">
+			Retrying: {data.retryAll.done} of {data.retryAll.total} done…
+			<button type="button" class="secondary" onclick={() => invalidateAll()}>Refresh</button>
+		</p>
+	{:else if data.pending.count}
+		<form method="POST" action="?/retry" class="card result" use:enhance>
+			<p>
+				<strong>{data.pending.count}</strong> file{data.pending.count === 1 ? '' : 's'} couldn't be indexed because
+				the model server failed{#if data.pending.why}, most recently: {data.pending.why}{/if}.
+			</p>
+			<p class="muted small">
+				For example
+				{#each data.pending.some as p, i (p.id)}{i ? ', ' : ''}<a href="/item/{p.id}/">{p.title}</a>{/each}{data.pending.count >
+				data.pending.some.length
+					? ', …'
+					: ''}. They show in the library without their text until indexed.
+			</p>
+			{#if data.retryAll?.stopped}
+				<p class="error small">The last Retry all stopped after {data.retryAll.done} of {data.retryAll.total}: {data.retryAll.stopped}</p>
+			{/if}
+			<button>Retry all</button>
+		</form>
+	{:else}
+		<p class="muted small">
+			Nothing. Files the model server couldn't index (unreachable, key refused, out of credit) are
+			counted here, to try again in one go.
+		</p>
+	{/if}
+</section>
+
+<h2>Index rules</h2>
 <p class="muted">
 	Decide what gets indexed from <code>data/managed</code> and <code>data/unmanaged</code> (paths are
 	the same in both, as the library shows them). Saved to
@@ -176,7 +212,9 @@
 
 <style>
 	.removed { margin-top: 2.5rem; }
-	.removed h2 { font-size: 1.1rem; }
+	.removed h2, h2 { font-size: 1.1rem; }
+	.pending { margin-bottom: 2rem; }
+	.pending p { margin: 0 0 0.6rem; }
 	.removed-list { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 0.6rem; }
 	.removed-list li { display: flex; gap: 1rem; align-items: center; justify-content: space-between; padding: 0.7rem 1rem; }
 	.actions { display: flex; gap: 0.5rem; flex-shrink: 0; }

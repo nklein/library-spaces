@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises';
 import { basename, extname } from 'node:path';
 import { promisify } from 'node:util';
 import { checkEmbedModel, db, ensureVectorTable, getItemByPath, hasVectorTable, setItemTags } from './db';
-import { describeImage, embed } from './models';
+import { describeImage, embed, ModelError } from './models';
 import { locateFile, type FileRef } from './paths';
 import type { Item, ItemKind, Tree } from '#lib/types.ts';
 import { cleanTags } from '#lib/tags.ts';
@@ -139,7 +139,8 @@ export async function addItem(item: NewItem, replaceId?: number): Promise<number
 			db.prepare(`DELETE FROM chunks WHERE item_id = ?`).run(replaceId);
 			db.prepare(
 				`UPDATE items SET kind = ?, title = ?, source = ?, mime = ?, file_path = ?, tree = ?, content = ?,
-				 sha256 = ?, preview = ?, cover = ?, indexed_at = datetime('now'), removed_at = NULL, unindexed = NULL
+				 sha256 = ?, preview = ?, cover = ?, indexed_at = datetime('now'), removed_at = NULL, unindexed = NULL,
+				 index_error = NULL, index_retry = NULL
 				 WHERE id = ?`
 			).run(...fields, replaceId);
 			itemId = replaceId;
@@ -163,6 +164,29 @@ export async function addItem(item: NewItem, replaceId?: number): Promise<number
 		return itemId;
 	});
 	return tx();
+}
+
+/**
+ * Record that indexing a file failed, on its item: a new file gets one (a card with the reason, no
+ * text in the index), so it can be seen and retried; an indexed file keeps its earlier text.
+ * Unsupported files (binaries, empty files) get no item. Returns the item's id, if any.
+ */
+export function markIndexFailed(tree: Tree, rel: string, hash: string | null, e: unknown): number | null {
+	if (e instanceof UnsupportedFileError) return null;
+	const why = e instanceof Error ? e.message : String(e);
+	const retry = e instanceof ModelError ? 1 : null;
+	const existing = getItemByPath(tree, rel);
+	if (existing) {
+		db.prepare(`UPDATE items SET index_error = ?, index_retry = ? WHERE id = ?`).run(why, retry, existing.id);
+		return existing.id;
+	}
+	const title = basename(rel);
+	return Number(
+		db.prepare(
+			`INSERT INTO items (kind, title, file_path, tree, sha256, content, preview, index_error, index_retry, tags)
+			 VALUES (?, ?, ?, ?, ?, '', ?, ?, ?, '')`
+		).run(detectKind(title), title, rel, tree, hash, `Not indexed: ${why}`, why, retry).lastInsertRowid
+	);
 }
 
 /** The page of PDF text at `offset`: one more than the form feeds before it. */
@@ -226,7 +250,7 @@ export async function indexFile(
 	const bytes = new Uint8Array(await readFile(absPath));
 	const hash = sha256(bytes);
 	const existing = getItemByPath(tree, rel);
-	if (existing?.sha256 === hash && !refetch) return { itemId: existing.id, changed: false };
+	if (existing?.sha256 === hash && !refetch && !existing.index_error) return { itemId: existing.id, changed: false };
 
 	const title = basename(rel);
 	const kind = detectKind(title);
@@ -292,11 +316,13 @@ async function indexLinkFile(
 	const fields: LinkFields = { tree, rel, sha256: hash, title: link.title, cover: link.cover, fileTags: link.tags };
 	const samePage = existing?.source === link.url;
 	if (existing && samePage && !refetch) {
-		// Back from being removed: its chunks went, its text is still here.
-		if (existing.removed_at && !existing.unindexed && existing.content)
+		// Back from being removed (its chunks went), or its last indexing failed: its text is still here.
+		if ((existing.removed_at || existing.index_error) && !existing.unindexed && existing.content)
 			return addItem(linkItem(link.url, existing.content, existing.mime, { ...fields, title: fields.title ?? existing.title }), existing.id);
-		updateLinkFields(existing.id, fields, existing.title);
-		return existing.id;
+		if (!existing.index_error) {
+			updateLinkFields(existing.id, fields, existing.title);
+			return existing.id;
+		}
 	}
 	const fetched = await fetchUrl(link.url);
 	if ('why' in fetched && existing && samePage && !existing.unindexed && !existing.removed_at)
@@ -346,7 +372,8 @@ function unindexedLink(url: string, why: string, f: LinkFields, replaceId?: numb
 		db.prepare(`DELETE FROM chunks WHERE item_id = ?`).run(replaceId);
 		db.prepare(
 			`UPDATE items SET kind = 'link', title = ?, source = ?, file_path = ?, tree = ?, sha256 = ?, content = '',
-			 preview = ?, cover = ?, unindexed = ?, removed_at = NULL, indexed_at = datetime('now') WHERE id = ?`
+			 preview = ?, cover = ?, unindexed = ?, removed_at = NULL, index_error = NULL, index_retry = NULL,
+			 indexed_at = datetime('now') WHERE id = ?`
 		).run(...fields, replaceId);
 		return replaceId;
 	})();

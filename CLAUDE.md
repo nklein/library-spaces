@@ -35,7 +35,7 @@ file is for working on the code.
   and the blended transitions between spaces. Large; read the section comments.
 - `src/lib/browse.ts`, `arrows.ts`, `tags.ts`, `types.ts` — shared by server and browser.
 - `src/routes/` — `/` (Spaces/Grid/List/By type), `item/[id]`, `search` (+ `search/ask`
-  NDJSON stream), `add`, `rules`, `spaces/[id]` (POST ops), `files/[id]` (serves files).
+  NDJSON stream), `add`, `controls` (pending retries, index rules, removed items), `spaces/[id]` (POST ops), `files/[id]` (serves files).
 
 ## Conventions (SvelteKit 3 / Svelte 5)
 

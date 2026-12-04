@@ -129,7 +129,7 @@ export const actions: Actions = {
 	},
 	/**
 	 * Removes the item from the library: out of the index and hidden, but kept (with its places on
-	 * spaces and its folder) so it can be restored from the Rules page. Its file is
+	 * spaces and its folder) so it can be restored from the Controls page. Its file is
 	 * left alone; an exact-path exclude rule keeps re-applying the rules from bringing it back.
 	 */
 	delete: async ({ params }) => {

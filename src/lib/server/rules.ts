@@ -5,7 +5,7 @@ import { config } from './config';
 
 /**
  * Include/exclude rules for what gets indexed, kept in data/index-rules.txt (editable on disk or
- * on the /rules page). Paths are relative to data/managed and data/unmanaged alike.
+ * on the /controls page). Paths are relative to data/managed and data/unmanaged alike.
  */
 
 export interface Rule {
@@ -232,7 +232,7 @@ async function unexclude(rule: string): Promise<boolean> {
 }
 
 /**
- * Keep `relPath` excluded but take it off the Rules page's removed list: the "Removed from
+ * Keep `relPath` excluded but take it off the Controls page's removed list: the "Removed from
  * library" comment above its rule becomes a "Forgotten" one, which removedPaths doesn't match.
  */
 export const forgetRemovedPath = (relPath: string) => forget(exactRule(relPath));

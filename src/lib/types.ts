@@ -34,7 +34,7 @@ export interface Item {
 	folder: string | null;
 	/**
 	 * Set when removed from the library: it's out of the index and hidden, but kept (with its
-	 * places on spaces and its folder) so it can be restored from the Rules page.
+	 * places on spaces and its folder) so it can be restored from the Controls page.
 	 */
 	removed_at: string | null;
 	/**
@@ -42,6 +42,16 @@ export interface Item {
 	 * Unauthorized". It has a card but no text in the index.
 	 */
 	unindexed?: string | null;
+	/**
+	 * Set when indexing the item's file failed: why. A new file gets an item anyway, with no text
+	 * in the index; a changed one keeps its earlier text. The Re-index button tries again.
+	 */
+	index_error?: string | null;
+	/**
+	 * 1 if the failure was the model server's (unreachable, key refused, out of credit), so
+	 * trying again later could work: these are counted on the Controls page, with Retry all.
+	 */
+	index_retry?: number | null;
 	/** The file's size and modification time (ms) when last indexed or checked. */
 	file_size?: number | null;
 	file_mtime?: number | null;

@@ -45,6 +45,24 @@ async function openai(base: string, apiKey: string, path: string, body: object, 
 	return res;
 }
 
+/**
+ * A model call that failed: the server unreachable, the key refused, credit or quota used up.
+ * Nothing wrong with the file being indexed, so it's worth trying again later (Controls page).
+ */
+export class ModelError extends Error {}
+
+/** Run a model call, turning any failure into a ModelError (aborts pass through as they are). */
+async function modelCall<T>(fn: () => Promise<T>): Promise<T> {
+	try {
+		return await fn();
+	} catch (e) {
+		if (e instanceof Error && e.name === 'AbortError') throw e;
+		const err = e as Error & { cause?: { code?: string; message?: string } };
+		const why = err.message === 'fetch failed' && err.cause ? `couldn't reach the model server (${err.cause.code ?? err.cause.message})` : err.message;
+		throw new ModelError(why ?? String(e));
+	}
+}
+
 const { embed: embedCfg, chat: chatCfg } = config;
 const is = (api: ModelApi) => (cfg: { api: ModelApi }) => cfg.api === api;
 const isOllama = is('ollama');
@@ -53,7 +71,11 @@ const embedClient = ollamaClient(embedCfg.baseUrl, embedCfg.apiKey);
 const chatClient = ollamaClient(chatCfg.baseUrl, chatCfg.apiKey);
 
 /** Batch-embed texts. Vectors come back unit-length, so cosine distance is appropriate. */
-export async function embed(input: string[]): Promise<number[][]> {
+export function embed(input: string[]): Promise<number[][]> {
+	return modelCall(() => embedWith(input));
+}
+
+async function embedWith(input: string[]): Promise<number[][]> {
 	if (isOllama(embedCfg)) return (await embedClient.embed({ model: embedCfg.model, input })).embeddings;
 	const res = await openai(embedCfg.baseUrl, embedCfg.apiKey, '/embeddings', { model: embedCfg.model, input });
 	const json = (await res.json()) as { data: { index: number; embedding: number[] }[] };
@@ -86,7 +108,11 @@ const DESCRIBE_PROMPT =
 	'the subject, and notable details. Plain text, no preamble.';
 
 /** Ask the chat model (vision-capable) to describe an image so it can be indexed as text. */
-export async function describeImage(bytes: Uint8Array): Promise<string> {
+export function describeImage(bytes: Uint8Array): Promise<string> {
+	return modelCall(() => describeWith(bytes));
+}
+
+async function describeWith(bytes: Uint8Array): Promise<string> {
 	// A description can fall into a repetition loop and run on until the context is full
 	// (hours with a 128k context). Cap its length so a loop ends in about a minute.
 	const MAX_TOKENS = 1024;
