@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { applyAction, deserialize, enhance, type SubmitFunction } from '$app/forms';
-	import { afterNavigate, invalidateAll } from '$app/navigation';
+	import { afterNavigate, beforeNavigate, invalidateAll } from '$app/navigation';
 	import { coverSrc, folderOf } from '#lib/browse.ts';
 	import TagInput from '#lib/components/TagInput.svelte';
 	import type { PageProps } from './$types';
@@ -19,6 +19,42 @@
 			.filter(Boolean)
 			.map((name, i, all) => ({ name, dir: all.slice(0, i + 1).join('/') }))
 	);
+
+	// ---- Editing the file (smallish text files in data/managed) ----
+
+	let editing = $state(false);
+	let draft = $state('');
+	/** The file's hash when editing began: saving refuses if the file has changed since. */
+	let editHash = $state('');
+	let editError = $state('');
+	let saving = $state(false);
+	const unsaved = $derived(editing && draft !== data.editable?.text);
+	function startEdit() {
+		if (!data.editable) return;
+		draft = data.editable.text;
+		editHash = data.editable.hash;
+		editError = '';
+		editing = true;
+	}
+	const submitEdit: SubmitFunction = () => {
+		saving = true;
+		editError = '';
+		return async ({ result, update }) => {
+			saving = false;
+			if (result.type === 'failure' || result.type === 'error') {
+				editError = result.type === 'failure' ? String(result.data?.editError ?? 'Couldn’t save.') : 'Couldn’t save.';
+				return;
+			}
+			editing = false;
+			await update({ reset: false });
+		};
+	};
+	beforeNavigate(({ cancel, type }) => {
+		if (!unsaved) return;
+		// Closing or reloading the tab: the browser asks by itself (it ignores the message).
+		if (type === 'leave') return cancel();
+		if (!confirm('Leave without saving your changes to the file?')) cancel();
+	});
 
 	/** Fetching a link again takes a few seconds. */
 	let refetching = $state(false);
@@ -213,13 +249,44 @@
 		{#if form?.error}<p class="error small">{form.error}</p>{/if}
 	</div>
 	{#if !item.removed_at}
-	<form method="POST" action="?/delete" use:enhance={removed}>
-		<button class="danger" title={item.file_path ? 'Removes it from the index and adds an exclude rule for this path; the file stays where it is' : undefined}>
-			Remove from library
-		</button>
-	</form>
+		<div class="side">
+			{#if data.editable && !editing}
+				<button class="secondary" onclick={startEdit} title="Change the file's text">Edit</button>
+			{/if}
+			<form method="POST" action="?/delete" use:enhance={removed}>
+				<button class="danger" title={item.file_path ? 'Removes it from the index and adds an exclude rule for this path; the file stays where it is' : undefined}>
+					Remove from library
+				</button>
+			</form>
+		</div>
 	{/if}
 </div>
+
+{#if editing}
+	<form class="editor" method="POST" action="?/edit" use:enhance={submitEdit}>
+		<input type="hidden" name="hash" value={editHash} />
+		<!-- svelte-ignore a11y_autofocus -->
+		<textarea
+			name="text"
+			bind:value={draft}
+			spellcheck="false"
+			aria-label="The file's text"
+			autofocus
+			onkeydown={(e) => {
+				if ((e.metaKey || e.ctrlKey) && e.key === 's') {
+					e.preventDefault();
+					e.currentTarget.form?.requestSubmit();
+				}
+			}}
+		></textarea>
+		{#if editError}<p class="error small">{editError}</p>{/if}
+		<div class="editor-buttons">
+			<span class="muted small">Saved to <code>{data.file?.location}</code> and indexed again.</span>
+			<button type="button" class="secondary" disabled={saving} onclick={() => (!unsaved || confirm('Throw away your changes?')) && (editing = false)}>Cancel</button>
+			<button disabled={saving || !unsaved}>{saving ? 'Saving…' : 'Save'}</button>
+		</div>
+	</form>
+{:else}
 
 {#if item.kind === 'image'}
 	{#if data.svgSource}
@@ -304,6 +371,9 @@
 {:else if item.content}
 	<article class="card pre">{item.content}</article>
 {/if}
+{/if}
+
+<svelte:window onbeforeunload={(e) => { if (unsaved) e.preventDefault(); }} />
 
 <style>
 	.head { display: flex; justify-content: space-between; gap: 1rem; align-items: flex-start; margin-bottom: 1rem; }
@@ -312,6 +382,13 @@
 	.tag-row { display: flex; gap: 0.6rem; align-items: center; margin: 0.5rem 0; max-width: 48rem; }
 	.tag-row > :global(.tags) { flex: 1; }
 	.tag-row > label { min-width: 3.4rem; }
+	.head > .side { display: flex; gap: 0.5rem; align-items: flex-start; flex: 0 0 auto; }
+	.editor { display: flex; flex-direction: column; gap: 0.6rem; }
+	.editor textarea {
+		min-height: 60vh; font-family: ui-monospace, monospace; font-size: 0.85rem; line-height: 1.5; resize: vertical; tab-size: 4;
+	}
+	.editor-buttons { display: flex; gap: 0.5rem; align-items: center; justify-content: flex-end; }
+	.editor-buttons .muted { margin-right: auto; }
 	.notice { display: flex; gap: 0.75rem; align-items: center; flex-wrap: wrap; margin: 0.5rem 0; }
 	code { font-size: 0.85em; }
 	h1 { margin: 0.4rem 0; }

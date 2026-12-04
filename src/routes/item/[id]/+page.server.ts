@@ -5,7 +5,7 @@ import { itemSpaces, listSpaces, setItemSpaces, spaceLabels } from '#lib/server/
 import { cleanTags } from '#lib/tags.ts';
 import { readItemFile } from '#lib/server/ingest.ts';
 import { locateFile, shownPath } from '#lib/server/paths.ts';
-import { reindexItem } from '#lib/server/sync.ts';
+import { editableText, reindexItem, saveEditedFile } from '#lib/server/sync.ts';
 import { highlight, renderItem } from '#lib/server/render.ts';
 import { excludeExactPath } from '#lib/server/rules.ts';
 import type { FileStatus } from '#lib/types.ts';
@@ -74,6 +74,8 @@ export const load: PageServerLoad = async ({ params, url }) => {
 		svgSource,
 		fileStatus: file?.status ?? null,
 		file,
+		// The file's text, if it can be edited here (a smallish text file in data/managed).
+		editable: item.removed_at ? null : await editableText(item),
 		tags: itemTags(item.id),
 		// Spaces it's on (with its arrows there), and every space by label for picking.
 		onSpaces: itemSpaces(item.id),
@@ -94,6 +96,18 @@ export const actions: Actions = {
 			setItemTags(item.id, cleanTags((await request.formData()).getAll('tag')), false);
 		} catch (e) {
 			return fail(400, { error: e instanceof Error ? e.message : String(e) });
+		}
+	},
+	/** New text for the file (from Edit), saved unless the file changed since editing began. */
+	edit: async ({ params, request }) => {
+		const item = getItem(Number(params.id));
+		if (!item) return fail(404, { error: 'Not found.' });
+		const form = await request.formData();
+		const text = String(form.get('text') ?? '');
+		try {
+			await saveEditedFile(item, text, String(form.get('hash') ?? ''));
+		} catch (e) {
+			return fail(400, { editError: e instanceof Error ? e.message : String(e), text });
 		}
 	},
 	/** The spaces it's on, by label; a label that's no space's makes one. */

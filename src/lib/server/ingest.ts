@@ -224,7 +224,7 @@ async function pdfText(absPath: string): Promise<string> {
 }
 
 /** True if the bytes look binary (a NUL byte early on), which text decoding would mangle. */
-function looksBinary(bytes: Uint8Array): boolean {
+export function looksBinary(bytes: Uint8Array): boolean {
 	return bytes.subarray(0, 8192).includes(0);
 }
 

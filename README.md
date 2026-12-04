@@ -162,6 +162,10 @@ in Docker, hosted models, getting files in and out, backups, and keeping it priv
   view (the one you'd see going there now), on top, and that space becomes the one the Spaces
   button opens. × takes it off that space, with its arrows there (asking first if it has any). Spaces
   with the same name are told apart by number: "Home (#3)".
+- **Editing files**: the item page of a text file in `data/managed/` (up to 512 KB, not binary,
+  UTF-8; not one reached through a symlink to elsewhere) has an Edit button: the whole file in a
+  text box, front matter included. Save (or ⌘S) writes it and indexes it again, keeping the file's
+  line endings; if the file changed since editing began, nothing is written and it says so.
 - **Copy and paste between spaces**: ⌘C copies the selected cards with their layout and the arrows
   between them (⌘X does too, then takes them off the space); ⌘V puts them back where they were,
   and selects them. On another space they keep those places if nothing's there and they're near

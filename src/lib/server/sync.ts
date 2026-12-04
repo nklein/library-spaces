@@ -4,7 +4,7 @@ import { basename, dirname, extname, join, relative, resolve, sep } from 'node:p
 import type { Item, Tree } from '#lib/types.ts';
 import { config } from './config';
 import { db, deleteItem, getItem, getItemByPath, getMeta, setMeta } from './db';
-import { addItem, detectKind, indexFetchedLink, indexFile, markIndexFailed, sha256, UnsupportedFileError } from './ingest';
+import { addItem, detectKind, indexFetchedLink, indexFile, looksBinary, markIndexFailed, sha256, UnsupportedFileError } from './ingest';
 import { ModelError } from './models';
 import { fetchUrl, htmlToText, linkFileName, linkFileText, pageIcon } from './links';
 import { inTree, locateFile, paths, shownPath, TREES, within } from './paths';
@@ -573,22 +573,78 @@ export function restoreRemoved(id: number): Promise<{ ok: boolean; message?: str
  * fetch its page again even though its URL hasn't changed.
  */
 export function reindexItem(item: Item, refetch = false): Promise<void> {
+	return serialize(() => reindexNow(item, refetch));
+}
+
+/** reindexItem's work, for code already in the queue. */
+async function reindexNow(item: Item, refetch = false): Promise<void> {
+	const found = await locateFile(item);
+	if (!found || !item.file_path) throw new Error(`${shownPath(item.tree, item.file_path ?? '')} is missing.`);
+	const st = await stat(found.abs);
+	const tree = item.tree ?? 'managed';
+	const key = keyOf(tree, item.file_path);
+	try {
+		const r = await indexFile(tree, item.file_path, found.abs, { refetch });
+		stamp(r.itemId, st);
+		await clearFailureNote(tree, item.file_path);
+		record({ path: key, status: r.changed ? 'ingested' : 'unchanged', itemId: r.itemId });
+	} catch (e) {
+		await failedItem(tree, item.file_path, found.abs, e);
+		record({ path: key, status: 'failed', message: message(e) });
+		throw e;
+	}
+}
+
+/** Files edited on their item page are at most this big, so they fit in a text box. */
+export const EDITABLE_BYTES = 512 * 1024;
+
+/** The file of an item in data/managed, if it's really there: not reached through a symlink to elsewhere. */
+async function ownFileOf(item: Item): Promise<string | null> {
+	if (item.tree !== 'managed' || !item.file_path) return null;
+	const found = await locateFile(item);
+	if (!found) return null;
+	const [real, root] = await Promise.all([realpath(found.abs), realpath(paths.managed)]);
+	return real.startsWith(root + sep) ? found.abs : null;
+}
+
+/**
+ * An item's file as text to edit on its item page, with its hash (to tell, when saving, whether it
+ * changed meanwhile), or null if it can't be edited there: not in data/managed, bigger than
+ * EDITABLE_BYTES, binary, or not UTF-8.
+ */
+export async function editableText(item: Item): Promise<{ text: string; hash: string } | null> {
+	const abs = await ownFileOf(item).catch(() => null);
+	if (!abs) return null;
+	const st = await stat(abs).catch(() => null);
+	if (!st?.isFile() || st.size > EDITABLE_BYTES) return null;
+	const bytes = new Uint8Array(await readFile(abs));
+	if (looksBinary(bytes)) return null;
+	try {
+		return { text: new TextDecoder('utf-8', { fatal: true }).decode(bytes), hash: sha256(bytes) };
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * Replace the text of an item's file in data/managed (edited on its item page) and index it again.
+ * `expectedHash` is the SHA-256 of the file as it was when the editing began: if the file has
+ * changed since, nothing is written. Line endings follow the file's: CRLF if it had them.
+ */
+export function saveEditedFile(item: Item, text: string, expectedHash: string): Promise<void> {
 	return serialize(async () => {
-		const found = await locateFile(item);
-		if (!found || !item.file_path) throw new Error(`${shownPath(item.tree, item.file_path ?? '')} is missing.`);
-		const st = await stat(found.abs);
-		const tree = item.tree ?? 'managed';
-		const key = keyOf(tree, item.file_path);
-		try {
-			const r = await indexFile(tree, item.file_path, found.abs, { refetch });
-			stamp(r.itemId, st);
-			await clearFailureNote(tree, item.file_path);
-			record({ path: key, status: r.changed ? 'ingested' : 'unchanged', itemId: r.itemId });
-		} catch (e) {
-			await failedItem(tree, item.file_path, found.abs, e);
-			record({ path: key, status: 'failed', message: message(e) });
-			throw e;
-		}
+		const abs = await ownFileOf(item);
+		if (!abs) throw new Error('Only files in data/managed can be edited here.');
+		const before = new Uint8Array(await readFile(abs));
+		if (sha256(before) !== expectedHash)
+			throw new Error('The file changed since you started editing it. Copy your changes, reload the page and edit again.');
+		const lf = text.replace(/\r\n?/g, '\n');
+		const crlf = new TextDecoder().decode(before.subarray(0, 65536)).includes('\r\n');
+		// Written whole under a hidden name (excluded by the default rules), then renamed into place.
+		const tmp = join(dirname(abs), `.${basename(abs)}.tmp`);
+		await writeFile(tmp, crlf ? lf.replace(/\n/g, '\r\n') : lf);
+		await rename(tmp, abs);
+		await reindexNow(item);
 	});
 }
 
