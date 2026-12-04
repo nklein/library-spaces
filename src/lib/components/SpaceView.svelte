@@ -157,7 +157,7 @@
 	 * In the hyperbolic view, cards drawn narrower than this are plain markers: too small to read,
 	 * and many more of them than of readable cards. (Width, as all cards have the same one.)
 	 */
-	const MARKER_BELOW = 48;
+	const MARKER_BELOW = 24;
 	/** How near the rim the pointer reaches into the plane; at the rim itself, atanh is infinite. */
 	const RIM = 0.999999;
 	const alpha = () => Math.min(width, height) / 2;
