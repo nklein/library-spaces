@@ -1,5 +1,4 @@
 <script lang="ts">
-	import type { Snippet } from 'svelte';
 	import { enhance } from '$app/forms';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
@@ -10,7 +9,6 @@
 	/** The Grid, List and By type views of the library, browsing by folder unless flattened. */
 	let {
 		data,
-		switcher,
 		error
 	}: {
 		data: {
@@ -28,7 +26,6 @@
 			/** Symlinks in data/managed here, which belong in data/unmanaged. */
 			strayLinks: string[];
 		};
-		switcher: Snippet;
 		/** A folder that couldn't be made or removed. */
 		error?: string;
 	} = $props();
@@ -77,7 +74,6 @@
 {/snippet}
 
 <div class="toolbar">
-	{@render switcher()}
 	<a
 		class="toggle"
 		href={href({ flat: !data.flat })}

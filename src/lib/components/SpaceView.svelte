@@ -1,5 +1,4 @@
 <script lang="ts">
-	import type { Snippet } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { SvelteSet } from 'svelte/reactivity';
 	import {
@@ -37,8 +36,7 @@
 		spaces,
 		startId,
 		items,
-		tagSuggestions = [],
-		switcher
+		tagSuggestions = []
 	}: {
 		spaces: SpaceData[];
 		/** The space to show first. */
@@ -46,7 +44,6 @@
 		items: Item[];
 		/** Tags used on other spaces. */
 		tagSuggestions?: string[];
-		switcher?: Snippet;
 	} = $props();
 
 	type Tool = 'folder' | 'grab' | 'select' | 'arrow';
@@ -1136,7 +1133,7 @@
 		return new Map(ids.map((id, i) => [id, i]));
 	}
 
-	const TAG_ROW = 28; // px between tags in the list under the view switcher
+	const TAG_ROW = 28; // px between tags in the list in the corner
 
 	/**
 	 * The blended picture between spaces A and B at eased fraction s: cards on both move between
@@ -1269,7 +1266,7 @@
 		};
 	});
 
-	/** The tag list under the view switcher: this space's, or the blend while moving. */
+	/** The tag list in the corner: this space's, or the blend while moving. */
 	const tagRows = $derived(blend ? blend.tags : info.tags.map((tag, i) => ({ tag, y: i * TAG_ROW, opacity: 1 })));
 	const tagListHeight = $derived((blend ? blend.tagRows : info.tags.length) * TAG_ROW);
 	/** Dot backdrop: the open space's view, or the blend. */
@@ -1713,7 +1710,6 @@
 	</div>
 
 	<div class="corner" data-ui>
-		{@render switcher?.()}
 		<!-- This space's tags (blending while moving between spaces). -->
 		<ul class="space-tags" aria-label="Tags" style:height="{tagListHeight}px">
 			{#each tagRows as t (t.tag.toLowerCase())}
