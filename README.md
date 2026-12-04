@@ -6,12 +6,14 @@ question answering powered by Ollama. SvelteKit 3 + Svelte 5, SQLite + sqlite-ve
 ## Run
 
 ```sh
-ollama pull embeddinggemma   # embeddings (local)
-ollama pull gemma4:12b
-ollama create gemma4-12b-128k -f Modelfile   # gemma4:12b with a 128k context window (answers + image descriptions)
 npm install
+node tools/fetch-models.mjs   # embeddinggemma, and gemma4:12b with a 128k context as gemma4-12b-128k
 npm run dev
 ```
+
+`tools/fetch-models.mjs` fetches `EMBED_MODEL` and `CHAT_MODEL` (see Configuration) into the
+Ollama at `OLLAMA_HOST`, skipping any already there (`--update` fetches them again). The default
+chat model is made as `Modelfile` says.
 
 Open http://localhost:5180.
 
