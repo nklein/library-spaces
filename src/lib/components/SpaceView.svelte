@@ -1415,6 +1415,8 @@
 
 <svelte:window {onkeydown} onkeyup={onShift} {oncopy} {onpaste} />
 
+<!-- The dial sits beside the canvas, not over it, so it hides neither the disc's edge nor a scrollbar. -->
+<div class="space-view">
 <div
 	class="canvas tool-{tool}"
 	class:dragging={drag?.moved}
@@ -1728,41 +1730,6 @@
 		</ul>
 	</div>
 
-	<!-- The navigator: drag down for the next space, up for the previous (the list wraps around). -->
-	<div
-		class="dial"
-		class:active={nav?.dragging}
-		class:single={order.length < 2}
-		data-ui
-		bind:clientHeight={dialHeight}
-		onpointerdown={dialDown}
-		onpointermove={dialMove}
-		onpointerup={dialUp}
-		onpointercancel={dialUp}
-		onkeydown={dialKey}
-		role="slider"
-		tabindex="0"
-		aria-label="Spaces: drag down for the next, up for the previous"
-		aria-orientation="vertical"
-		aria-valuemin={1}
-		aria-valuemax={order.length}
-		aria-valuenow={index + 1}
-		aria-valuetext="{info.name} ({order.length} space{order.length === 1 ? '' : 's'}{filtering ? ' with the selection' : ''})"
-		title="Drag down for the next space, up for the previous"
-	>
-		<span
-			class="dial-count"
-			class:filtered={filtering}
-			title={filtering
-				? `${order.length} of ${allSpaces.length} spaces have everything selected`
-				: `${order.length} space${order.length === 1 ? '' : 's'}`}>{order.length}</span
-		>
-		<div
-			class="ridges"
-			style:background-position-y="{(nav ? nav.pos : index) * STEP * dialHeight}px"
-		></div>
-	</div>
-
 	{#if pickerOpen}
 		<SpacePicker
 			rows={allSpaces.map((id) => ({ id, name: store[id].info.name, cards: cardCount(store[id]), tags: store[id].info.tags }))}
@@ -1820,11 +1787,47 @@
 	</div>
 </div>
 
+	<!-- The navigator: drag down for the next space, up for the previous (the list wraps around). -->
+	<div
+		class="dial"
+		class:active={nav?.dragging}
+		class:single={order.length < 2}
+		data-ui
+		bind:clientHeight={dialHeight}
+		onpointerdown={dialDown}
+		onpointermove={dialMove}
+		onpointerup={dialUp}
+		onpointercancel={dialUp}
+		onkeydown={dialKey}
+		role="slider"
+		tabindex="0"
+		aria-label="Spaces: drag down for the next, up for the previous"
+		aria-orientation="vertical"
+		aria-valuemin={1}
+		aria-valuemax={order.length}
+		aria-valuenow={index + 1}
+		aria-valuetext="{info.name} ({order.length} space{order.length === 1 ? '' : 's'}{filtering ? ' with the selection' : ''})"
+		title="Drag down for the next space, up for the previous"
+	>
+		<span
+			class="dial-count"
+			class:filtered={filtering}
+			title={filtering
+				? `${order.length} of ${allSpaces.length} spaces have everything selected`
+				: `${order.length} space${order.length === 1 ? '' : 's'}`}>{order.length}</span
+		>
+		<div
+			class="ridges"
+			style:background-position-y="{(nav ? nav.pos : index) * STEP * dialHeight}px"
+		></div>
+	</div>
+</div>
+
 <style>
+	.space-view { --dial: 1.6rem; position: absolute; inset: 0; }
 	.canvas {
-		--dial: 1.6rem;
 		position: absolute;
-		inset: 0;
+		inset: 0 var(--dial) 0 0;
 		overflow: hidden;
 		user-select: none;
 		touch-action: none;
@@ -1873,8 +1876,7 @@
 	}
 	.placed :global(.item) { box-shadow: 0 1px 3px rgb(0 0 0 / 0.08); }
 
-	/* Short of the dial, which would cover its scrollbar. */
-	.panel { position: absolute; inset: 0 var(--dial) 0 0; overflow: auto; background: var(--bg); cursor: default; user-select: text; }
+	.panel { position: absolute; inset: 0; overflow: auto; background: var(--bg); cursor: default; user-select: text; }
 	.hint { position: absolute; left: 50%; top: 40%; transform: translateX(-50%); margin: 0; color: var(--muted); }
 
 	.palette {
@@ -1892,7 +1894,7 @@
 	.tool svg { width: 100%; height: 100%; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 
 	.corner {
-		position: absolute; right: calc(var(--dial) + 0.75rem); top: 0.75rem; z-index: 2; cursor: default;
+		position: absolute; right: 0.75rem; top: 0.75rem; z-index: 2; cursor: default;
 		display: flex; flex-direction: column; align-items: flex-end; gap: 0.6rem;
 	}
 	.space-tags { list-style: none; margin: 0; padding: 0; position: relative; width: 100%; }
