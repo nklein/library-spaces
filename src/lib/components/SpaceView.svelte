@@ -927,7 +927,10 @@
 			if (!selected.size && !selectedArrows.size) return;
 			e.preventDefault();
 			removeArrows([...selectedArrows]);
-			removeCards([...selected]);
+			// Only cards shown here: a selected card can be hidden (its item's file missing), and
+			// shouldn't go without being seen. It stays selected.
+			const shown = new Set(placed);
+			removeCards([...selected].filter((id) => shown.has(id)));
 		} else if (e.key === 'Escape') {
 			if (arrowMenu) arrowMenu = false;
 			else if (pending !== null) pending = null;
@@ -1344,9 +1347,11 @@
 	);
 
 	/**
-	 * Double-click a card to open it, or an arrow (in grab or arrow mode) to straighten it. Handled here
-	 * rather than on the card: grabbing captures the pointer on the canvas, so the browser sends
-	 * the double-click to the canvas, not to what's under the pointer.
+	 * Double-click a card to open it, or an arrow (in grab or arrow mode) to straighten it.
+	 * Shift-double-click a card to select it and the cards its arrows lead to or come from, in place
+	 * of the selection (its two shift-clicks toggled it in and out again). Handled here rather than
+	 * on the card: grabbing captures the pointer on the canvas, so the browser sends the
+	 * double-click to the canvas, not to what's under the pointer.
 	 */
 	function ondblclick(e: MouseEvent) {
 		if (nav || tool === 'folder') return;
@@ -1357,7 +1362,12 @@
 		if (arrow) return straighten(arrow);
 		const cardEl = under.closest<HTMLElement>('[data-card]');
 		if (!cardEl) return;
-		const item = itemById.get(Number(cardEl.dataset.card));
+		const id = Number(cardEl.dataset.card);
+		if (e.shiftKey) {
+			const linked = arrows.flatMap((a) => (a.from_item === id ? [a.to_item] : a.to_item === id ? [a.from_item] : []));
+			return select([id, ...linked], false);
+		}
+		const item = itemById.get(id);
 		void goto(item?.kind === 'folder' ? `/?view=grid&dir=${encodeURIComponent(folderPathOf(item))}` : `/item/${cardEl.dataset.card}/`);
 	}
 

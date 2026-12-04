@@ -166,6 +166,9 @@ in Docker, hosted models, getting files in and out, backups, and keeping it priv
   UTF-8; not one reached through a symlink to elsewhere) has an Edit button: the whole file in a
   text box, front matter included. Save (or ⌘S) writes it and indexes it again, keeping the file's
   line endings; if the file changed since editing began, nothing is written and it says so.
+- **Double-click** a card on a space to open it. Shift-double-click selects it and every card its
+  arrows lead to or come from, in place of the selection. Delete (and ⌘X) take only the
+  selected cards that are shown off the space: a card whose file is missing stays.
 - **Copy and paste between spaces**: ⌘C copies the selected cards with their layout and the arrows
   between them (⌘X does too, then takes them off the space); ⌘V puts them back where they were,
   and selects them. On another space they keep those places if nothing's there and they're near
