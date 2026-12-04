@@ -9,11 +9,11 @@ export interface Folder {
 }
 
 /**
- * The folder an item appears in: its virtual folder if it has one (links, notes), otherwise the
- * folder its file is in. '' is the top level.
+ * The folder an item appears in: the one its file is in, or, for an item with no file (a folder
+ * item), the one recorded for it. '' is the top level.
  */
 export const folderOf = (item: Pick<Item, 'folder' | 'file_path'>) =>
-	item.folder ?? item.file_path?.split('/').slice(0, -1).join('/') ?? '';
+	item.file_path ? item.file_path.split('/').slice(0, -1).join('/') : (item.folder ?? '');
 
 /**
  * The folder a folder item stands for: its name inside the folder it appears in. (Folder items
@@ -29,16 +29,6 @@ export function cleanFolder(path: string): string {
 		.map((p) => p.trim())
 		.filter((p) => p && p !== '.' && p !== '..')
 		.join('/');
-}
-
-/** Every folder that has something in it, including the folders above those, sorted. */
-export function allFolders(items: Pick<Item, 'kind' | 'folder' | 'file_path' | 'title'>[]): string[] {
-	const out = new Set<string>();
-	for (const item of items) {
-		const parts = (item.kind === 'folder' ? folderPathOf(item) : folderOf(item)).split('/').filter(Boolean);
-		for (let i = 1; i <= parts.length; i++) out.add(parts.slice(0, i).join('/'));
-	}
-	return [...out].sort((a, b) => a.localeCompare(b));
 }
 
 /** Names in order: ignoring case and accents, numbers by value ("Part 2" before "Part 10"). */

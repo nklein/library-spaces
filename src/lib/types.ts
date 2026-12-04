@@ -28,8 +28,8 @@ export interface Item {
 	/** The first ~400 characters of the indexed text. */
 	preview: string | null;
 	/**
-	 * Where the item appears in the library's folders, if not where its file is: notes can be
-	 * shown in any folder. '' is the top level.
+	 * For an item with no file (a folder item), the folder it appears in; '' is the top level.
+	 * Items with files appear where their files are.
 	 */
 	folder: string | null;
 	/**

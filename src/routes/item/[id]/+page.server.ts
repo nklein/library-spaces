@@ -1,6 +1,6 @@
 import { error, fail, redirect } from '@sveltejs/kit';
-import { allFolders, cleanFolder, folderOf, folderPathOf } from '#lib/browse.ts';
-import { allItemTags, getItem, itemTags, listShownItems, setItemFolder, setItemTags, softRemoveItem } from '#lib/server/db.ts';
+import { folderOf, folderPathOf } from '#lib/browse.ts';
+import { allItemTags, getItem, itemTags, setItemTags, softRemoveItem } from '#lib/server/db.ts';
 import { listSpaces } from '#lib/server/spaces.ts';
 import { cleanTags } from '#lib/tags.ts';
 import { readItemFile } from '#lib/server/ingest.ts';
@@ -60,8 +60,6 @@ export const load: PageServerLoad = async ({ params, url }) => {
 		// SVGs can be shown as an image or as their (highlighted) source.
 		else if (item.file_path.toLowerCase().endsWith('.svg') && read) svgSource = await highlight(read.text, 'xml');
 	}
-	// Notes can be shown in any folder (their files stay in notes/).
-	const movable = item.kind !== 'link' && (!item.file_path || (item.tree === 'managed' && item.file_path.startsWith('notes/')));
 	// A link's page is shown in a frame, unless the site refuses (checked while the page streams in).
 	const page = item.kind === 'link' && item.source?.startsWith('http') ? item.source : null;
 	return {
@@ -76,8 +74,6 @@ export const load: PageServerLoad = async ({ params, url }) => {
 		svgSource,
 		fileStatus: file?.status ?? null,
 		file,
-		movable,
-		folders: movable ? allFolders(listShownItems()) : [],
 		tags: itemTags(item.id),
 		// Offered while typing a tag: those on other items and on spaces.
 		tagSuggestions: [...new Set([...allItemTags(), ...listSpaces().flatMap((s) => s.tags)])].sort((a, b) =>
@@ -96,14 +92,6 @@ export const actions: Actions = {
 		} catch (e) {
 			return fail(400, { error: e instanceof Error ? e.message : String(e) });
 		}
-	},
-	/** Show a note in another folder; blank puts it back in notes/. */
-	folder: async ({ params, request }) => {
-		const item = getItem(Number(params.id));
-		if (!item) return fail(404, { error: 'Not found.' });
-		if (item.kind === 'link' || (item.file_path && !(item.tree === 'managed' && item.file_path.startsWith('notes/'))))
-			return fail(400, { error: 'Files appear where they are; move the file to move it.' });
-		setItemFolder(item.id, cleanFolder(String((await request.formData()).get('folder') ?? '')) || null);
 	},
 	/**
 	 * Fetch a link's page again and re-index its text. An indexed link whose page can't be

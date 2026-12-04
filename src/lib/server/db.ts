@@ -86,7 +86,7 @@ if (!itemColumns.has('sha256')) db.exec(`ALTER TABLE items ADD COLUMN sha256 TEX
 if (!itemColumns.has('indexed_at')) db.exec(`ALTER TABLE items ADD COLUMN indexed_at TEXT`);
 // The first ~400 characters of the indexed text, for cards and lists.
 if (!itemColumns.has('preview')) db.exec(`ALTER TABLE items ADD COLUMN preview TEXT`);
-// Virtual folder (see Item.folder in types.ts).
+// Where a fileless item appears (see Item.folder in types.ts).
 if (!itemColumns.has('folder')) db.exec(`ALTER TABLE items ADD COLUMN folder TEXT`);
 // Removed from the library (see Item.removed_at in types.ts).
 if (!itemColumns.has('removed_at')) db.exec(`ALTER TABLE items ADD COLUMN removed_at TEXT`);
@@ -257,11 +257,6 @@ export function countKinds(items: Item[]): Record<string, number> {
 	const counts: Record<string, number> = {};
 	for (const i of items) if (i.kind !== 'folder') counts[i.kind] = (counts[i.kind] ?? 0) + 1;
 	return counts;
-}
-
-/** Show an item in a (virtual) folder; null puts it back where its file is. */
-export function setItemFolder(id: number, folder: string | null) {
-	db.prepare(`UPDATE items SET folder = ? WHERE id = ?`).run(folder, id);
 }
 
 export function getItem(id: number): Item | undefined {

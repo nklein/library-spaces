@@ -111,9 +111,7 @@ in Docker, hosted models, getting files in and out, backups, and keeping it priv
   folder; the Folders switch turns that off to show everything at and below the current folder.
   Everything is listed by title, A–Z, numbers by value and ignoring a leading "The", "A" or
   "An" ("The Complete Stories" goes under C).
-  Notes from before they were saved into folders live in `data/managed/notes/`; those can be
-  *shown* in another folder (a virtual folder kept in the database; the file stays put) with
-  "Shown in folder" on the item page. Folders exist as long as something appears
+  Everything appears in the folder its file is in. Folders exist as long as something appears
   in them, or when made with "+ Folder here" (virtual: no directory is made on disk until
   something is added there). "Remove folder" removes a folder and everything in it, like "Remove from
   library": one exclude rule covers its files, and the Controls page lists it as one entry to

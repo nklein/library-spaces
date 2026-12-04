@@ -19,7 +19,6 @@
 			.filter(Boolean)
 			.map((name, i, all) => ({ name, dir: all.slice(0, i + 1).join('/') }))
 	);
-	let folderDraft = $derived(folderOf(item));
 
 	/** Fetching a link again takes a few seconds. */
 	let refetching = $state(false);
@@ -162,27 +161,6 @@
 				Removed from library {item.removed_at.slice(0, 10)}. <a href="/controls#removed">Restore it on the Controls page</a>.
 			</p>
 		{/if}
-		{#if data.movable}
-			<form
-				method="POST"
-				action="?/folder"
-				class="move small"
-				use:enhance={() => async ({ update }) => update({ reset: false })}
-			>
-				<label for="item-folder">Shown in folder</label>
-				<input
-					id="item-folder"
-					name="folder"
-					bind:value={folderDraft}
-					list="item-folder-suggestions"
-					placeholder={item.file_path ? 'notes (where the file is)' : 'top level'}
-				/>
-				<datalist id="item-folder-suggestions">
-					{#each data.folders as f (f)}<option value={f}></option>{/each}
-				</datalist>
-				<button class="secondary" disabled={folderDraft === folderOf(item)}>Move</button>
-			</form>
-		{/if}
 		{#if form?.error}<p class="error small">{form.error}</p>{/if}
 	</div>
 	{#if !item.removed_at}
@@ -284,9 +262,6 @@
 	.crumbs { display: flex; gap: 0.4rem; flex-wrap: wrap; margin-bottom: 0.5rem; }
 	.tag-row { display: flex; gap: 0.6rem; align-items: center; margin: 0.5rem 0; max-width: 48rem; }
 	.tag-row > :global(.tags) { flex: 1; }
-	.move { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; margin: 0.5rem 0; }
-	.move input { width: auto; flex: 0 1 18rem; padding: 0.3rem 0.5rem; }
-	.move button { padding: 0.3rem 0.7rem; }
 	.notice { display: flex; gap: 0.75rem; align-items: center; flex-wrap: wrap; margin: 0.5rem 0; }
 	code { font-size: 0.85em; }
 	h1 { margin: 0.4rem 0; }
