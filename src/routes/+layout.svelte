@@ -1,5 +1,4 @@
 <script lang="ts">
-	import favicon from '#lib/assets/favicon.svg';
 	import 'katex/dist/katex.min.css';
 	import '../app.css';
 	import { page } from '$app/state';
@@ -42,12 +41,14 @@
 </script>
 
 <svelte:head>
-	<link rel="icon" href={favicon} />
+	<link rel="icon" href="/favicon.ico" sizes="any" />
+	<link rel="icon" href="/logo.svg" type="image/svg+xml" />
+	<link rel="apple-touch-icon" href="/logo.png" />
 	<title>Library-Spaces</title>
 </svelte:head>
 
 <header>
-	<a class="brand" href="/">Library-Spaces</a>
+	<a class="brand" href="/"><img src="/logo.svg" alt="" width="28" height="28" />Library-Spaces</a>
 	<nav>
 		{#each nav as n (n.href)}
 			<a href={n.href} aria-current={page.url.pathname === n.href ? 'page' : undefined}>{n.label}</a>
