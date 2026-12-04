@@ -5,7 +5,8 @@
  *     node tools/storygraph.mjs <StoryGraphExport.csv> <out-dir> [--limit N] [--no-covers]
  *
  * Each book becomes <out-dir>/<folder>/<title-slug>-<isbn>.md: front matter (title, authors, isbn,
- * status, dates, rating, tags, cover, …) and the review, if any, as the body. The library reads
+ * status, dates, rating, tags, cover, …) and the review, if any, as the body. Every book is
+ * tagged `storygraph` and `book`, besides the tags it has on StoryGraph. The library reads
  * `title` and `cover` (see README, "Front matter"); everything else is indexed and shown.
  *
  * Folders are by status and month: read/<year>/<month> by the most recent reading (read/undated/…
@@ -176,9 +177,16 @@ const FIELDS = [
 	['diverse_characters', 'Diverse Characters?'],
 	['flawed_characters', 'Flawed Characters?'],
 	['content_warnings', 'Content Warnings', list],
-	['tags', 'Tags', list],
+	['tags', 'Tags', (s) => withOurTags(list(s))],
 	['owned', 'Owned?', (s) => (s === 'Yes' ? 'yes' : '')]
 ];
+
+/** Every book is tagged `storygraph` and `book` as well as with its own tags. */
+const OUR_TAGS = ['storygraph', 'book'];
+function withOurTags(tags) {
+	const have = new Set(tags.map((t) => t.toLowerCase()));
+	return [...tags, ...OUR_TAGS.filter((t) => !have.has(t))];
+}
 
 const ymd = (s) => (s ?? '').match(/\d{4}\/\d{2}\/\d{2}/g) ?? [];
 const month = (d) => `${d.slice(0, 4)}/${d.slice(5, 7)}`;
