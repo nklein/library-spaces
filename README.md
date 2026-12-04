@@ -15,7 +15,8 @@ npm run dev
 Ollama at `OLLAMA_HOST`, skipping any already there (`--update` fetches them again). The default
 chat model is made as `Modelfile` says.
 
-Open http://localhost:5180.
+Open http://localhost:5180. [INSTALL.md](INSTALL.md) has the details: what to install, running it
+in Docker, hosted models, getting files in and out, backups, and keeping it private.
 
 ## How it works
 
