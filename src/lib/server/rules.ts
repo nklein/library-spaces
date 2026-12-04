@@ -10,6 +10,8 @@ import { config } from './config';
 
 export interface Rule {
 	line: number;
+	/** The line as written, to quote it. */
+	text: string;
 	action: 'include' | 'exclude';
 	type: 'name' | 'regex';
 	pattern: string;
@@ -66,12 +68,12 @@ export function parseRules(text: string): { rules: Rule[]; errors: RuleError[] }
 		const [, action, type, pattern] = m as unknown as [string, Rule['action'], Rule['type'], string];
 		if (type === 'regex') {
 			try {
-				rules.push({ line, action, type, pattern, regex: new RegExp(pattern) });
+				rules.push({ line, text: s, action, type, pattern, regex: new RegExp(pattern) });
 			} catch (e) {
 				errors.push({ line, message: e instanceof Error ? e.message : String(e) });
 			}
 		} else {
-			rules.push({ line, action, type, pattern });
+			rules.push({ line, text: s, action, type, pattern });
 		}
 	});
 	return { rules, errors };

@@ -165,7 +165,7 @@ async function ingestOne(tree: Tree, rel: string, abs: string): Promise<'ok' | '
 		if (!after.included) {
 			// Excluded while it was being indexed.
 			deleteItem(r.itemId);
-			record({ path: key, status: 'removed', message: `Excluded by rule on line ${after.rule?.line}` });
+			record({ path: key, status: 'removed', message: `Excluded by rule on line ${after.rule?.line} (${after.rule?.text})` });
 			return 'ok';
 		}
 		record({ path: key, status: r.changed ? 'ingested' : 'unchanged', itemId: r.itemId });
@@ -354,7 +354,7 @@ async function removeExcluded() {
 		.all() as { id: number; file_path: string; tree: Tree }[];
 	for (const item of items) {
 		const why = explain(r, item.file_path);
-		let message = `Excluded by rule on line ${why.rule?.line}`;
+		let message = `Excluded by rule on line ${why.rule?.line} (${why.rule?.text})`;
 		if (why.included) {
 			if (!(await reachedThroughDataLink(item.tree, item.file_path))) continue;
 			message = "Points into the app's data folder";
@@ -603,7 +603,7 @@ export async function saveUpload(file: File, folder = ''): Promise<SyncEvent> {
 	const key = keyOf('managed', rel);
 	const why = explain(rules(), rel);
 	if (!why.included)
-		return { path: key, status: 'excluded', message: `Saved, not indexed: rule on line ${why.rule?.line}`, at: now() };
+		return { path: key, status: 'excluded', message: `Saved, not indexed: rule on line ${why.rule?.line} (${why.rule?.text})`, at: now() };
 	return serialize(async () => {
 		const before = state.recent[0];
 		await syncFile('managed', rel, abs, false);

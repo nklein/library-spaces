@@ -12,6 +12,20 @@
 
 	const errors = $derived(form && 'errors' in form ? form.errors : data.rules.errors);
 
+	let editor = $state<HTMLTextAreaElement>();
+
+	/** Select line `n` in the editor and scroll it into view. */
+	function showLine(n: number) {
+		if (!editor) return;
+		const lines = text.split('\n');
+		const start = lines.slice(0, n - 1).reduce((sum, l) => sum + l.length + 1, 0);
+		editor.focus();
+		editor.setSelectionRange(start, start + (lines[n - 1]?.length ?? 0));
+		const lineHeight = parseFloat(getComputedStyle(editor).lineHeight);
+		// Roughly: long lines wrap, so a line can sit lower than its number suggests.
+		editor.scrollTop = Math.max(0, (n - 1) * lineHeight - editor.clientHeight / 3);
+	}
+
 	/** The removed item being restored (re-indexing takes a few seconds). */
 	let restoring = $state<string | null>(null);
 	const restoreForm = (key: string) => () => {
@@ -31,6 +45,10 @@
 		};
 </script>
 
+{#snippet lineLink(n: number)}
+	<button type="button" class="line-link" title="Show line {n} in the rules" onclick={() => showLine(n)}>line {n}</button>
+{/snippet}
+
 <h1>Index rules</h1>
 <p class="muted">
 	Decide what gets indexed from <code>data/managed</code> and <code>data/unmanaged</code> (paths are
@@ -47,11 +65,11 @@
 {/if}
 
 <form method="POST" class="card editor" use:enhance={() => async ({ update }) => update({ reset: false })}>
-	<textarea name="text" bind:value={text} rows="22" spellcheck="false" aria-label="Rules"></textarea>
+	<textarea name="text" bind:value={text} bind:this={editor} rows="22" spellcheck="false" aria-label="Rules"></textarea>
 
 	{#if errors?.length}
 		<ul class="errors">
-			{#each errors as e (e.line)}<li class="error">Line {e.line}: {e.message}</li>{/each}
+			{#each errors as e (e.line)}<li class="error">{@render lineLink(e.line)}: {e.message}</li>{/each}
 		</ul>
 	{/if}
 
@@ -66,8 +84,11 @@
 	<p class="card result">
 		<code>{form.test.path}</code> would be
 		<strong>{form.test.included ? 'included' : 'excluded'}</strong>
-		{#if form.test.line}by line {form.test.line}{#if form.test.matched && form.test.matched !== form.test.path}
-				(matched the folder <code>{form.test.matched}</code>){/if}{:else}(no rule matches){/if}.
+		{#if form.test.line}by {@render lineLink(form.test.line)}{#if form.test.matched && form.test.matched !== form.test.path},
+				which matched the folder <code>{form.test.matched}</code>{/if}:{:else}(no rule matches).{/if}
+		{#if form.test.rule}
+			<input class="quoted" readonly value={form.test.rule} aria-label="Line {form.test.line} of the rules" />
+		{/if}
 	</p>
 {/if}
 
@@ -77,7 +98,7 @@
 			<p>Saving would remove <strong>{form.removals.length}</strong> item{form.removals.length === 1 ? '' : 's'} from the index:</p>
 			<ul class="paths">
 				{#each form.removals.slice(0, 100) as r (r.id)}
-					<li><a href="/item/{r.id}/">{r.path}</a> <span class="muted">line {r.line}</span></li>
+					<li><a href="/item/{r.id}/">{r.path}</a> <span class="muted">{#if r.line}{@render lineLink(r.line)}: <code>{r.rule}</code>{/if}</span></li>
 				{/each}
 			</ul>
 			{#if form.removals.length > 100}<p class="muted">…and {form.removals.length - 100} more.</p>{/if}
@@ -163,6 +184,12 @@
 	.where { overflow-wrap: anywhere; }
 	.editor { display: flex; flex-direction: column; gap: 0.75rem; }
 	textarea { font-family: ui-monospace, monospace; font-size: 0.85rem; line-height: 1.45; resize: vertical; }
+	.quoted { display: block; margin-top: 0.6rem; font-family: ui-monospace, monospace; font-size: 0.85rem; }
+	.line-link {
+		padding: 0; border: 0; background: none; color: inherit; font: inherit; text-decoration: underline dotted;
+		cursor: pointer;
+	}
+	.line-link:hover { color: var(--accent); }
 	.row { display: flex; gap: 0.5rem; flex-wrap: wrap; }
 	.row input { flex: 1 1 18rem; }
 	.errors { margin: 0; padding-left: 1.2rem; font-size: 0.9rem; }

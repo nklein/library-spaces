@@ -97,7 +97,7 @@ function wouldRemove(text: string) {
 	return rows
 		.map((r) => ({ ...r, why: explain(rules, r.file_path) }))
 		.filter((r) => !r.why.included)
-		.map((r) => ({ id: r.id, path: r.file_path, line: r.why.rule?.line, matched: r.why.matched }));
+		.map((r) => ({ id: r.id, path: r.file_path, line: r.why.rule?.line, rule: r.why.rule?.text, matched: r.why.matched }));
 }
 
 export const actions: Actions = {
@@ -113,7 +113,7 @@ export const actions: Actions = {
 			testPath,
 			errors,
 			removals: errors.length ? [] : wouldRemove(text),
-			test: test && { path: test.path, included: test.included, line: test.rule?.line, matched: test.matched }
+			test: test && { path: test.path, included: test.included, line: test.rule?.line, rule: test.rule?.text, matched: test.matched }
 		};
 	},
 	save: async ({ request }) => {
@@ -142,8 +142,8 @@ export const actions: Actions = {
 			const why = explain(rules(), path);
 			if (!why.included)
 				return failed(
-					`Still excluded by the rule on line ${why.rule?.line}` +
-						(why.matched && why.matched !== path ? ` (which matches the folder ${why.matched})` : '') +
+					`Still excluded by the rule on line ${why.rule?.line} (${why.rule?.text})` +
+						(why.matched && why.matched !== path ? `, which matches the folder ${why.matched}` : '') +
 						'.'
 				);
 		}
