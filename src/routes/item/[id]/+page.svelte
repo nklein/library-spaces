@@ -143,9 +143,25 @@
 
 	/** Whether this page was reached from another page of the app (so Back returns there). */
 	let cameFromApp = $state(false);
+	/**
+	 * The Library view the breadcrumbs go back to: the one this tab came from (Grid, List or By
+	 * type, Folders on or off), or else the last one viewed in any tab.
+	 */
+	let cameFromLibrary = $state<{ view: string; flat: boolean } | null>(null);
+	const library = $derived(cameFromLibrary ?? data.library);
 	afterNavigate(({ from }) => {
 		if (from) cameFromApp = true;
+		const view = from?.url.pathname === '/' ? from.url.searchParams.get('view') : null;
+		if (view === 'grid' || view === 'list' || view === 'kinds')
+			cameFromLibrary = { view, flat: from!.url.searchParams.get('flat') === '1' };
 	});
+	/** A breadcrumb: the Library at `dir`, in the view it was left in. */
+	function libraryHref(dir: string) {
+		const p = new URLSearchParams({ view: library.view });
+		if (dir) p.set('dir', dir);
+		if (library.flat) p.set('flat', '1');
+		return `/?${p}`;
+	}
 
 	/**
 	 * After removing the item, go back to the page it was opened from (the browser puts the scroll
@@ -161,10 +177,10 @@
 </script>
 
 <nav class="crumbs small" aria-label="Folder">
-	<a href="/?view=grid">Library</a>
+	<a href={libraryHref('')}>Library</a>
 	{#each crumbs as c (c.dir)}
 		<span class="muted">›</span>
-		<a href="/?view=grid&dir={encodeURIComponent(c.dir)}">{c.name}</a>
+		<a href={libraryHref(c.dir)}>{c.name}</a>
 	{/each}
 </nav>
 

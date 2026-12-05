@@ -2,7 +2,7 @@ import { error, fail, redirect } from '@sveltejs/kit';
 import { folderOf, folderPathOf } from '#lib/browse.ts';
 import { recordItemSpaces, recordItemTags, recordRemoveItem } from '#lib/server/undo.ts';
 import { allItemTags, getItem, itemTags, setItemTags, softRemoveItem } from '#lib/server/db.ts';
-import { itemSpaces, listSpaces, setItemSpaces, spaceLabels } from '#lib/server/spaces.ts';
+import { itemSpaces, lastLibraryPage, listSpaces, setItemSpaces, spaceLabels } from '#lib/server/spaces.ts';
 import { cleanTags } from '#lib/tags.ts';
 import { readItemFile } from '#lib/server/ingest.ts';
 import { locateFile, shownPath } from '#lib/server/paths.ts';
@@ -11,6 +11,17 @@ import { highlight, renderItem } from '#lib/server/render.ts';
 import { excludeExactPath } from '#lib/server/rules.ts';
 import type { FileStatus } from '#lib/types.ts';
 import type { Actions, PageServerLoad } from './$types';
+
+/**
+ * The Library view and Folders setting of a Library page's query string, for the breadcrumbs to
+ * go back the same way: the Grid, List or By type (the Grid instead of Spaces), and whether
+ * Folders was off.
+ */
+function libraryMode(query: string | null | undefined): { view: string; flat: boolean } {
+	const p = new URLSearchParams(query ?? '');
+	const view = p.get('view') ?? '';
+	return { view: ['grid', 'list', 'kinds'].includes(view) ? view : 'grid', flat: p.get('flat') === '1' };
+}
 
 /**
  * Why a page can't be shown in a frame here, or null if it can (or we can't tell: the frame then
@@ -65,6 +76,7 @@ export const load: PageServerLoad = async ({ params, url }) => {
 	const page = item.kind === 'link' && item.source?.startsWith('http') ? item.source : null;
 	return {
 		item,
+		library: libraryMode(lastLibraryPage()),
 		page: page && {
 			refused: framingRefused(page),
 			// A page from this app itself mustn't run as its own origin in the frame (it could reach

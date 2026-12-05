@@ -133,7 +133,8 @@ in Docker, hosted models, getting files in and out, backups, and keeping it priv
   The front matter is indexed with the rest of the file, so its fields can be searched. Cover
   images are indexed as images like any others unless a rule excludes them (e.g.
   `exclude regex ^books/images/`); they're served either way.
-- **Item** (`/item/:id/`): folder breadcrumbs and per-type rendering of the file as it is now. Code via Shiki, LaTeX display
+- **Item** (`/item/:id/`): folder breadcrumbs (back to the Library view it was opened from, Grid,
+  List or By type, Folders on or off; opened from elsewhere, the last one viewed) and per-type rendering of the file as it is now. Code via Shiki, LaTeX display
   math via KaTeX (plus highlighted source), Markdown via marked, images inline. A link shows its
   page in a sandboxed frame, with the indexed text below, unless the site refuses to be framed
   (X-Frame-Options or frame-ancestors; the page then links to it instead); Re-index fetches it
