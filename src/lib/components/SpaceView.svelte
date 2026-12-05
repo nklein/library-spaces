@@ -22,6 +22,7 @@
 		type SpaceOp
 	} from '#lib/types.ts';
 	import { folderPathOf } from '#lib/browse.ts';
+	import { arriveAt, keepUndo, keptUndo, textUndo, undoAt, type SpaceNow } from '#lib/undo.ts';
 	import FolderPicker from './FolderPicker.svelte';
 	import ItemCard from './ItemCard.svelte';
 	import SpaceDetails from './SpaceDetails.svelte';
@@ -247,7 +248,15 @@
 	// --- Saving -------------------------------------------------------------------------------
 
 	let saveError = $state('');
-	async function send(op: SpaceOp, spaceId = current): Promise<{ id?: number; arrow_ids?: (number | null)[] }> {
+	// Saves on their way: catching up with the server waits for them (see refreshSpace).
+	const inflight = new Set<Promise<unknown>>();
+	function send(op: SpaceOp, spaceId = current): Promise<{ id?: number; arrow_ids?: (number | null)[]; undo?: string }> {
+		const p = post(op, spaceId);
+		inflight.add(p);
+		void p.finally(() => inflight.delete(p));
+		return p;
+	}
+	async function post(op: SpaceOp, spaceId: number): Promise<{ id?: number; arrow_ids?: (number | null)[]; undo?: string }> {
 		try {
 			const res = await fetch(`/spaces/${spaceId}`, {
 				method: 'POST',
@@ -286,6 +295,102 @@
 
 	function savePositions(ids: number[]) {
 		void send({ op: 'place', cards: ids.map((id) => ({ item_id: id, ...positions[id] })) });
+	}
+
+	// --- Undo ------------------------------------------------------------------------------------
+	//
+	// An undoable change comes back with its record, which the tab keeps (see #lib/undo.ts) and ⌘Z
+	// sends back. They go one at a time: a change that may combine with the last one sends its
+	// record, so it has to have arrived.
+
+	let undoQueue: Promise<unknown> = Promise.resolve();
+	function sendUndoable(make: (last: string | undefined) => SpaceOp, spaceId = current) {
+		const where = `space:${spaceId}`;
+		undoQueue = undoQueue.then(async () => {
+			const { undo } = await send(make(keptUndo(where)), spaceId);
+			keepUndo(where, undo);
+		});
+	}
+
+	// True after a move until the canvas leaves the space: moving the same cards again then
+	// combines with it, so ⌘Z puts them back where they were before both.
+	let moveChain = false;
+	function saveMove(ids: number[]) {
+		const cards = ids.map((id) => ({ item_id: id, ...positions[id] }));
+		const combine = moveChain;
+		moveChain = true;
+		sendUndoable((last) => ({ op: 'move', cards, after: combine ? last : undefined }));
+	}
+
+	/** A space's cards and arrows as the server has them now (after an undo, or catching up). */
+	function showSpace(now: { id: number; cards: SpaceCard[]; arrows: SpaceArrow[] }) {
+		const st = store[now.id];
+		if (!st) return;
+		// The open space's positions are the same object as the store's, so change it in place.
+		const kept = new Set(now.cards.map((c) => c.item_id));
+		for (const id of Object.keys(st.positions).map(Number))
+			if (!kept.has(id)) {
+				delete st.positions[id];
+				if (now.id === current) selected.delete(id);
+			}
+		for (const c of now.cards) st.positions[c.item_id] = { x: c.x, y: c.y, z: c.z };
+		st.arrows = now.arrows;
+		if (now.id === current) {
+			arrows = st.arrows;
+			const ids = new Set(arrows.map((a) => a.id));
+			for (const id of selectedArrows) if (!ids.has(id)) selectedArrows.delete(id);
+		}
+	}
+
+	// --- Catching up with other tabs ---------------------------------------------------------------
+	//
+	// The page brings every space along, so the dial can blend between them without waiting; but
+	// that copy is as old as the page. A space is fetched again on arriving at it with the dial,
+	// and when the tab comes back into view, to show changes made in other tabs since.
+
+	/** A space as the server has it: its cards and arrows, name and tags. */
+	function applySpace(now: SpaceNow, undone = false) {
+		if (!store[now.id]) return;
+		showSpace(now);
+		// Catching up leaves the name and tags alone while they're being edited; an undo doesn't.
+		if (undone || !(detailsOpen && now.id === current)) {
+			store[now.id].info = { name: now.name, tags: now.tags };
+			if (now.id === current) info = store[now.id].info;
+		}
+	}
+
+	async function refreshSpace(id: number) {
+		// Our own changes first, or the copy fetched could be from before them.
+		await Promise.all([undoQueue, ...inflight]);
+		let now: SpaceNow;
+		try {
+			const res = await fetch(`/spaces/${id}`);
+			if (!res.ok) return;
+			now = await res.json();
+		} catch {
+			return; // the copy we have will do
+		}
+		// Not in the middle of a change here (a drag, or a save started meanwhile): the next refresh catches up.
+		if (drag || inflight.size) return;
+		applySpace(now);
+	}
+
+	$effect(() => {
+		const visible = () => {
+			if (document.visibilityState === 'visible' && !nav) void refreshSpace(current);
+		};
+		document.addEventListener('visibilitychange', visible);
+		return () => document.removeEventListener('visibilitychange', visible);
+	});
+
+	/** ⌘Z: undo the last change, if it was made on this space. */
+	async function undoLast() {
+		await undoQueue;
+		const r = await undoAt(`space:${current}`);
+		if (!r) return;
+		moveChain = false;
+		if (r.href) await goto(r.href); // an item brought back: its page
+		else if (r.space) applySpace(r.space, true);
 	}
 
 	// --- Adding and removing cards ---------------------------------------------------------------
@@ -345,9 +450,8 @@
 	/** A free spot for a new card, as close to the middle of the view as possible. */
 	const freeSpot = () => findFreeSpot(placed.map(rectOf), view.cx, view.cy, CARD_WIDTH, DEFAULT_HEIGHT);
 
-	/** Take cards off this space (the items stay in the library). */
-	function removeCards(ids: number[]) {
-		if (!ids.length) return;
+	/** Take cards off the canvas here (the items stay in the library), and their arrows. */
+	function dropCards(ids: number[]) {
 		for (const id of ids) {
 			delete positions[id];
 			selected.delete(id);
@@ -355,15 +459,26 @@
 		// Their arrows go too (the database does the same).
 		const gone = new Set(ids);
 		arrows = arrows.filter((a) => !gone.has(a.from_item) && !gone.has(a.to_item));
-		void send({ op: 'remove', item_ids: ids });
 	}
 
-	function removeArrows(ids: number[]) {
+	/** The 📁 panel takes cards off this space: undone with the panel's other changes. */
+	function removeCards(ids: number[]) {
 		if (!ids.length) return;
-		const gone = new Set(ids);
+		dropCards(ids);
+		const sofar = panelSoFar();
+		sendUndoable((last) => ({ op: 'remove', item_ids: ids, panel: sofar(last) }));
+	}
+
+	/** Delete or ⌘X: cards and arrows off this space, as one change ⌘Z puts back. */
+	function deleteSelected(cardIds: number[], arrowIds: number[]) {
+		if (!cardIds.length && !arrowIds.length) return;
+		const gone = new Set(arrowIds);
 		arrows = arrows.filter((a) => !gone.has(a.id));
-		for (const id of ids) selectedArrows.delete(id);
-		void send({ op: 'unarrow', ids });
+		for (const id of arrowIds) selectedArrows.delete(id);
+		dropCards(cardIds);
+		// Arrows just drawn have no id yet (negative); they can't be deleted here before they have one.
+		const arrow_ids = arrowIds.filter((id) => id > 0);
+		sendUndoable(() => ({ op: 'delete', item_ids: cardIds, arrow_ids }));
 	}
 
 	let tempId = -1;
@@ -388,10 +503,24 @@
 		void send({ op: 'bend', id: arrow.id, bend_x: arrow.bend_x, bend_y: arrow.bend_y });
 	}
 
+	// What the 📁 panel puts on and takes off from opening to closing is undone together, back to
+	// the cards the space had when it opened: each change sends the record so far, but the first.
+	let panelOpened = false;
+	/** For a change made with the panel now: what to send as the record so far, given the kept one. */
+	function panelSoFar(): (last: string | undefined) => string | null {
+		const first = panelOpened;
+		panelOpened = false;
+		return (last) => (first ? null : (last ?? null));
+	}
+	function panelPlace(ids: number[]) {
+		const cards = ids.map((id) => ({ item_id: id, ...positions[id] }));
+		const sofar = panelSoFar();
+		sendUndoable((last) => ({ op: 'place', cards, panel: sofar(last) }));
+	}
 	function toggleItem(item: Item, add: boolean) {
 		if (add) {
 			positions[item.id] = { ...freeSpot(), z: topZ() + 1 };
-			savePositions([item.id]);
+			panelPlace([item.id]);
 		} else {
 			removeCards([item.id]);
 		}
@@ -405,7 +534,7 @@
 			positions[item.id] = { ...freeSpot(), z: topZ() + 1 };
 			ids.push(item.id);
 		}
-		if (ids.length) savePositions(ids);
+		if (ids.length) panelPlace(ids);
 	}
 
 	/** Put a folder on the space as a card (its folder item is made if needed), or take it off. */
@@ -625,6 +754,7 @@
 	}
 
 	function setTool(t: Tool) {
+		if (t === 'folder' && tool !== 'folder') panelOpened = true;
 		tool = t;
 		pending = null;
 		hover = null;
@@ -831,8 +961,12 @@
 		if (!drag) return;
 		if (drag.kind === 'cards') {
 			const d = drag;
-			const changed = d.ids.filter((id) => d.moved || positions[id].z !== d.from[id].z);
-			if (changed.length) savePositions(changed);
+			if (d.moved) saveMove(d.ids);
+			else {
+				// Only brought to the front: not something to undo.
+				const raised = d.ids.filter((id) => positions[id].z !== d.from[id].z);
+				if (raised.length) savePositions(raised);
+			}
 		} else if (drag.kind === 'bend') {
 			if (drag.moved) saveBend(drag.arrow);
 		} else if (drag.moved) {
@@ -896,18 +1030,25 @@
 
 	function onkeydown(e: KeyboardEvent) {
 		onShift(e);
+		const mod = e.metaKey || e.ctrlKey;
+		const key = e.key.toLowerCase();
+		// ⌘Z works in the details dialog and the 📁 panel too (just not on text being typed).
+		if (mod && key === 'z' && !e.shiftKey && !textUndo(e.target) && !nav) {
+			e.preventDefault();
+			void undoLast();
+			return;
+		}
 		// Typing in a field or the details dialog isn't a canvas shortcut, nor is the dial's own keys.
 		if ((e.target as Element).closest('input, textarea, select, [role=dialog], .dial') || nav) return;
 		if (detailsOpen && e.key === 'Escape') {
 			detailsOpen = false;
 			return;
 		}
+		// The 📁 panel covers the canvas: no other canvas shortcuts (nothing pasted behind it).
 		if (tool === 'folder') {
 			if (e.key === 'Escape') setTool('grab');
 			return;
 		}
-		const mod = e.metaKey || e.ctrlKey;
-		const key = e.key.toLowerCase();
 		if (mod && (key === 'c' || key === 'x')) {
 			if (!getSelection()?.isCollapsed) return; // copying the page's text
 			// Browsers send no cut event with nothing editable or selected (and Safari no copy event
@@ -926,11 +1067,13 @@
 		if (e.key === 'Delete' || e.key === 'Backspace' || cut) {
 			if (!selected.size && !selectedArrows.size) return;
 			e.preventDefault();
-			removeArrows([...selectedArrows]);
 			// Only cards shown here: a selected card can be hidden (its item's file missing), and
 			// shouldn't go without being seen. It stays selected.
 			const shown = new Set(placed);
-			removeCards([...selected].filter((id) => shown.has(id)));
+			deleteSelected(
+				[...selected].filter((id) => shown.has(id)),
+				[...selectedArrows]
+			);
 		} else if (e.key === 'Escape') {
 			if (arrowMenu) arrowMenu = false;
 			else if (pending !== null) pending = null;
@@ -956,7 +1099,7 @@
 	}
 	function setTags(tags: string[]) {
 		info.tags = [...tags].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
-		void send({ op: 'tags', tags });
+		sendUndoable((last) => ({ op: 'tags', tags, after: last }));
 	}
 	/** Copy this space (saving the current view first, so the copy opens the same way) and go to it. */
 	async function duplicate() {
@@ -1024,6 +1167,8 @@
 		syncBack();
 		void saveView();
 		current = id;
+		moveChain = false;
+		arriveAt(`space:${id}`);
 		view = store[id].view;
 		positions = store[id].positions;
 		arrows = store[id].arrows;
@@ -1038,6 +1183,7 @@
 		// server, so the Library link and the Spaces view come back to this space.
 		void goto(`/?space=${id}`, { shallow: true, replace: true });
 		void send({ op: 'visited' }, id);
+		void refreshSpace(id);
 	}
 
 	function dialDown(e: PointerEvent) {

@@ -175,6 +175,29 @@ in Docker, hosted models, getting files in and out, backups, and keeping it priv
   that space's cards, else they go near the middle of the view, clear of the cards there. Cards
   already on that space stay where they are, though arrows to them are added. Pasting anywhere else gives the cards' titles
   and links as text.
+- **Undo** (⌘Z) takes back the last change, one level deep, in the tab it was made in and only
+  on the page it was made on: going to another page or space lets go of it, even if you come
+  back (reloading keeps it). On a space it undoes moving cards; moving the same cards again
+  (without leaving the space in between) counts as one move, so ⌘Z puts them back where they
+  were before both. Bringing a card to the front by clicking it isn't undone. Delete (or ⌘X)
+  of cards and arrows is undone too: the cards come back where they were, with their arrows
+  (⌘X's cards stay on the clipboard). Cards whose items have been removed from the library
+  since aren't put back or moved back, and the note says how many. Everything the 📁
+  panel puts on or takes off, from opening it to closing it, is one change: ⌘Z (with the panel
+  open or after) takes the space back to the cards it had when the panel opened, those taken off
+  coming back where they were, with their arrows. With the panel open, ⌘V does nothing. Tags
+  added or removed on a space (in its details) or on an item page are undone too: a run of tag
+  changes, with nothing else undoable between, is undone together, back to the tags before it.
+  So is a run of changes in an item page's Spaces row: ⌘Z puts the item back on the spaces it
+  was on, where it was, with its arrows there, takes it off the others, and removes any space the
+  run made, if nothing else has been put on it since. Remove from library on an item page is
+  undone from the page it goes to (it says so): ⌘Z there brings the item back, with its places
+  on spaces, and opens it; if it's been deleted for good, or its file has gone, it says so
+  instead and nothing changes. Remove folder is undone the same way, from the folder above it:
+  ⌘Z brings the folder back with everything in it and opens it again. If the folder has been
+  deleted for good, or has gone from disk, it says so and nothing changes; items whose files
+  have gone stay removed, and it names them. ⌘Z in a text field with text in it undoes the typing instead; in an empty one (a tag box just after
+  adding a tag) it's the page's undo.
 
 ## Tools
 

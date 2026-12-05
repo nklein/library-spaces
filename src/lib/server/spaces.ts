@@ -8,6 +8,7 @@ import {
 	type SpaceOp
 } from '#lib/types.ts';
 import { cleanTags } from '#lib/tags.ts';
+import { recordDelete, recordMove, recordPanelAdd, recordPanelRemove, recordSpaceTags } from './undo';
 import { CARD_WIDTH, DEFAULT_HEIGHT, freeSpot } from '#lib/spots.ts';
 
 type SpaceRow = Omit<Space, 'tags'>;
@@ -84,16 +85,23 @@ export function itemSpaces(itemId: number): { id: number; arrows: number }[] {
  * Put an item on exactly these spaces, given by label (see spaceLabels): it's taken off the others
  * (with its arrows there), and a label that's no space's makes a new space of that name. A card
  * put on a space goes in the free spot nearest the middle of the space's view, on top, and the
- * last space it's put on becomes the one the Spaces button opens.
+ * last space it's put on becomes the one the Spaces button opens. Returns the spaces it made.
  */
-export function setItemSpaces(itemId: number, labels: string[]) {
-	db.transaction(() => {
+export function setItemSpaces(itemId: number, labels: string[]): number[] {
+	return db.transaction(() => {
+		const made: number[] = [];
 		const byLabel = new Map(spaceLabels().map((s) => [s.label.toLowerCase(), s.id]));
 		// In the order given: the newest label comes last.
 		const wanted = new Set<number>();
 		for (const label of labels) {
 			const name = cleanName(label);
-			wanted.add(byLabel.get(name.toLowerCase()) ?? createSpace(name).id);
+			let id = byLabel.get(name.toLowerCase());
+			if (id === undefined) {
+				id = createSpace(name).id;
+				made.push(id);
+				byLabel.set(name.toLowerCase(), id);
+			}
+			wanted.add(id);
 		}
 		let last: number | undefined;
 		const on = new Set(itemSpaces(itemId).map((s) => s.id));
@@ -111,6 +119,7 @@ export function setItemSpaces(itemId: number, labels: string[]) {
 			last = id;
 		}
 		if (last !== undefined) setMeta('last_space', String(last));
+		return made;
 	})();
 }
 
@@ -203,8 +212,29 @@ function paste(spaceId: number, cards: SpaceCard[], arrows: PastedArrow[]): (num
 const ids = (v: unknown): number[] =>
 	Array.isArray(v) && v.every((n) => Number.isInteger(n)) ? (v as number[]) : [];
 
-/** Apply one change from the canvas. Returns the new arrow's id for `arrow`, the new arrows' for `paste`. */
-export function applySpaceOp(spaceId: number, op: SpaceOp): { id?: number; arrow_ids?: (number | null)[] } {
+/** Put cards on a space at these places, or move them there if they're on it already. */
+function placeCards(spaceId: number, cards: SpaceCard[] | undefined) {
+	const place = db.prepare(
+		`INSERT INTO space_cards (space_id, item_id, x, y, z) VALUES (?, ?, ?, ?, ?)
+		 ON CONFLICT (space_id, item_id) DO UPDATE SET x = excluded.x, y = excluded.y, z = excluded.z`
+	);
+	db.transaction(() => {
+		for (const c of cards ?? []) {
+			if (!Number.isInteger(c.item_id) || !finite(c.x) || !finite(c.y) || !Number.isInteger(c.z))
+				throw new Error('Bad card.');
+			place.run(spaceId, c.item_id, c.x, c.y, c.z);
+		}
+	})();
+}
+
+/**
+ * Apply one change from the canvas. Returns the new arrow's id for `arrow`, the new arrows' for
+ * `paste`, and for an undoable change, its undo record.
+ */
+export function applySpaceOp(
+	spaceId: number,
+	op: SpaceOp
+): { id?: number; arrow_ids?: (number | null)[]; undo?: string } {
 	switch (op.op) {
 		case 'view':
 			if (!finite(op.scale) || op.scale <= 0 || !finite(op.center_x) || !finite(op.center_y))
@@ -213,24 +243,28 @@ export function applySpaceOp(spaceId: number, op: SpaceOp): { id?: number; arrow
 				op.scale, op.center_x, op.center_y, spaceId
 			);
 			return {};
-		case 'place': {
-			const place = db.prepare(
-				`INSERT INTO space_cards (space_id, item_id, x, y, z) VALUES (?, ?, ?, ?, ?)
-				 ON CONFLICT (space_id, item_id) DO UPDATE SET x = excluded.x, y = excluded.y, z = excluded.z`
-			);
-			db.transaction(() => {
-				for (const c of op.cards ?? []) {
-					if (!Number.isInteger(c.item_id) || !finite(c.x) || !finite(c.y) || !Number.isInteger(c.z))
-						throw new Error('Bad card.');
-					place.run(spaceId, c.item_id, c.x, c.y, c.z);
-				}
+		case 'move':
+			return db.transaction(() => {
+				const undo = recordMove(spaceId, ids((op.cards ?? []).map((c) => c.item_id)), op.after);
+				placeCards(spaceId, op.cards);
+				return { undo };
 			})();
-			return {};
-		}
+		case 'place':
+			return db.transaction(() => {
+				const undo =
+					op.panel === undefined
+						? undefined
+						: recordPanelAdd(spaceId, ids((op.cards ?? []).map((c) => c.item_id)), op.panel);
+				placeCards(spaceId, op.cards);
+				return { undo };
+			})();
 		case 'remove': {
 			const remove = db.prepare(`DELETE FROM space_cards WHERE space_id = ? AND item_id = ?`);
-			db.transaction(() => ids(op.item_ids).forEach((id) => remove.run(spaceId, id)))();
-			return {};
+			return db.transaction(() => {
+				const undo = op.panel === undefined ? undefined : recordPanelRemove(spaceId, ids(op.item_ids), op.panel);
+				ids(op.item_ids).forEach((id) => remove.run(spaceId, id));
+				return { undo };
+			})();
 		}
 		case 'arrow': {
 			if (!(ARROW_STYLES as readonly string[]).includes(op.style)) throw new Error('Bad arrow style.');
@@ -248,22 +282,31 @@ export function applySpaceOp(spaceId: number, op: SpaceOp): { id?: number; arrow
 			);
 			return {};
 		}
-		case 'unarrow': {
-			const remove = db.prepare(`DELETE FROM space_arrows WHERE id = ? AND space_id = ?`);
-			db.transaction(() => ids(op.ids).forEach((id) => remove.run(id, spaceId)))();
-			return {};
+		case 'delete': {
+			// Delete or ⌘X on the canvas: cards (their arrows go with them) and arrows, as one change.
+			const items = ids(op.item_ids);
+			const arrows = ids(op.arrow_ids);
+			const card = db.prepare(`DELETE FROM space_cards WHERE space_id = ? AND item_id = ?`);
+			const arrow = db.prepare(`DELETE FROM space_arrows WHERE id = ? AND space_id = ?`);
+			return db.transaction(() => {
+				const undo = recordDelete(spaceId, items, arrows);
+				arrows.forEach((id) => arrow.run(id, spaceId));
+				items.forEach((id) => card.run(spaceId, id));
+				return { undo };
+			})();
 		}
 		case 'rename':
 			db.prepare(`UPDATE spaces SET name = ? WHERE id = ?`).run(cleanName(op.name), spaceId);
 			return {};
 		case 'tags': {
 			const tags = cleanTags(op.tags);
+			const undo = recordSpaceTags(spaceId, op.after);
 			db.transaction(() => {
 				db.prepare(`DELETE FROM space_tags WHERE space_id = ?`).run(spaceId);
 				const add = db.prepare(`INSERT INTO space_tags (space_id, tag) VALUES (?, ?)`);
 				for (const tag of tags) add.run(spaceId, tag);
 			})();
-			return {};
+			return { undo };
 		}
 		case 'duplicate':
 			return { id: duplicateSpace(spaceId) };

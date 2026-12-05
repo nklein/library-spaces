@@ -5,13 +5,15 @@ import { cleanFolder, folderOf, folderPathOf, inside } from '#lib/browse.ts';
 import type { Item } from '#lib/types.ts';
 import { db, deleteItem, getItem, softRemoveItem } from './db';
 import { restoreRemoved } from './sync';
-import { ownedFile, paths, within } from './paths';
+import { locateFile, ownedFile, paths, shownPath, within } from './paths';
 import {
 	excludeExactPath,
 	excludeFolderPath,
+	explain,
 	forgetRemovedFolder,
 	forgetRemovedPath,
 	unexcludeExactPath,
+	rules,
 	unexcludeFolderPath
 } from './rules';
 import { dropThumbnails } from './thumbs';
@@ -91,17 +93,66 @@ export function removedFolders(): { folder: Item; path: string; items: Item[] }[
 	return folders.map((f) => ({ ...f, items: itemsIn(f.path, true).filter((i) => i.id !== f.folder.id) }));
 }
 
-/** Bring a removed folder back: delete its rules and restore everything removed in it. */
+/**
+ * Bring a removed item back (Restore on the Controls page, or undoing its removal): drop its
+ * exclude rule and index it again. Not if it's been deleted for good or its file has gone: then
+ * nothing changes (its rule stays) and the message says why.
+ */
+export async function restoreItem(id: number): Promise<{ ok: boolean; message?: string }> {
+	const item = getItem(id);
+	if (!item) return { ok: false, message: 'It was deleted for good.' };
+	if (!item.removed_at) return { ok: true };
+	if (item.file_path) {
+		if (!(await locateFile(item))) return { ok: false, message: `${shownPath(item.tree, item.file_path)} is missing.` };
+		await unexcludeExactPath(item.file_path);
+		const why = explain(rules(), item.file_path);
+		if (!why.included)
+			return {
+				ok: false,
+				message:
+					`It's still excluded by the rule on line ${why.rule?.line} (${why.rule?.text})` +
+					(why.matched && why.matched !== item.file_path ? `, which matches the folder ${why.matched}` : '') +
+					'.'
+			};
+	}
+	return restoreRemoved(id);
+}
+
+/**
+ * Bring a removed folder back (Restore on the Controls page, or undoing its removal): delete its
+ * rules and restore everything removed in it. Not if it's been deleted for good, or its folder
+ * is gone from disk: then nothing changes and the message says why. Items whose files have gone
+ * stay removed, and the message names them (`ok` with a message: the rest came back).
+ */
 export async function restoreFolder(path: string): Promise<{ ok: boolean; message?: string }> {
+	const folder = folderItem(path);
+	if (!folder) return { ok: false, message: 'It was deleted for good.' };
+	if (!folder.removed_at) return { ok: true };
 	const items = itemsIn(path, true);
+	const files = items.filter((i) => i.file_path);
+	const missing = new Set<number>();
+	for (const i of files) if (!(await locateFile(i))) missing.add(i.id);
+	// Every file gone: the folder itself is, unless they were all notes shown here from elsewhere.
+	if (files.length && missing.size === files.length) {
+		const onDisk = files.find((i) => i.file_path!.startsWith(`${path}/`));
+		if (onDisk) return { ok: false, message: `${shownPath(onDisk.tree, path)} is missing.` };
+	}
 	await unexcludeFolderPath(path);
 	for (const f of filesElsewhere(items, path)) await unexcludeExactPath(f);
 	const failed: string[] = [];
 	for (const i of items) {
+		if (missing.has(i.id)) {
+			failed.push(`${shownPath(i.tree, i.file_path!)} is missing`);
+			continue;
+		}
 		const r = await restoreRemoved(i.id);
 		if (!r.ok) failed.push(`${i.title}: ${r.message}`);
 	}
-	return failed.length ? { ok: false, message: `Some items couldn't be restored. ${failed.join('; ')}` } : { ok: true };
+	if (!failed.length) return { ok: true };
+	return {
+		ok: true,
+		message: `${failed.length === 1 ? 'One item' : `${failed.length} items`} couldn’t be put back (${failed.join('; ')}).`
+	};
 }
 
 /**

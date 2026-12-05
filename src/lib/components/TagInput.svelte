@@ -1,7 +1,7 @@
 <script lang="ts">
 	/**
-	 * Tags as pills, with a field to add more: Enter or a comma adds what's typed, Backspace in the
-	 * empty field takes the last one off. Changes are reported through `ontags` as they happen.
+	 * Tags as pills, with a field to add more: Enter or a comma adds what's typed, picking one of
+	 * the suggestions adds it at once, Backspace in the empty field takes the last one off. Changes are reported through `ontags` as they happen.
 	 * With `whole`, what's typed is one name as it is (commas and leading # kept), for names such as
 	 * spaces'.
 	 */
@@ -50,6 +50,17 @@
 		input = '';
 	}
 
+	/**
+	 * Picking a suggestion from the list puts it in the field without a key being typed (an input
+	 * event that isn't typing: "insertReplacementText", or no InputEvent at all in Firefox). That's
+	 * already a choice, so it's added. Typing a suggestion out in full isn't: it waits for Enter.
+	 */
+	function oninput(e: Event) {
+		const value = (e.currentTarget as HTMLInputElement).value;
+		const picked = !(e instanceof InputEvent) || e.inputType === 'insertReplacementText';
+		if (picked && offered.includes(value)) add(value);
+	}
+
 	function onkeydown(e: KeyboardEvent) {
 		if (e.key === 'Enter' || (e.key === ',' && !whole)) {
 			e.preventDefault();
@@ -80,6 +91,7 @@
 		{id}
 		class="tag-input"
 		bind:value={input}
+		{oninput}
 		{onkeydown}
 		onblur={() => input.trim() && add(input)}
 		placeholder={tags.length || fixed.length ? placeholderMore : placeholder}

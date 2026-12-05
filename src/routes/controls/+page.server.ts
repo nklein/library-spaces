@@ -2,7 +2,7 @@ import { fail } from '@sveltejs/kit';
 import { lstat, unlink } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { db, deleteItem, getItem, getItemByPath, listRemovedItems } from '#lib/server/db.ts';
-import { pendingRetries, reconcileNow, restoreRemoved, retryPending, syncStatus } from '#lib/server/sync.ts';
+import { pendingRetries, reconcileNow, retryPending, syncStatus } from '#lib/server/sync.ts';
 import {
 	explain,
 	forgetRemovedPath,
@@ -13,7 +13,7 @@ import {
 	saveRules,
 	unexcludeExactPath
 } from '#lib/server/rules.ts';
-import { dropFolder, folderOwned, removedFolders, restoreFolder } from '#lib/server/folders.ts';
+import { dropFolder, folderOwned, removedFolders, restoreFolder, restoreItem } from '#lib/server/folders.ts';
 import { locateFileSync, ownedFile, paths, shownPath, TREES, within } from '#lib/server/paths.ts';
 import type { Tree } from '#lib/types.ts';
 import { dropThumbnails } from '#lib/server/thumbs.ts';
@@ -144,33 +144,31 @@ export const actions: Actions = {
 			const path = key.slice(7);
 			const r = await restoreFolder(path);
 			if (!r.ok) return fail(400, { action: 'restore' as const, key, error: r.message ?? "Couldn't restore it." });
-			return { action: 'restore' as const, key, restored: path, href: `/?view=grid&dir=${encodeURIComponent(path)}` };
+			return { action: 'restore' as const, key, restored: path, warning: r.message, href: `/?view=grid&dir=${encodeURIComponent(path)}` };
 		}
-		const item = key.startsWith('id:') ? getItem(Number(key.slice(3))) : undefined;
-		const path = item ? item.file_path : key.startsWith('path:') ? key.slice(5) : null;
 		const failed = (error: string) => fail(400, { action: 'restore' as const, key, error });
-		if (!item && !path) return failed('Nothing to restore.');
-		if (path) {
-			await unexcludeExactPath(path);
-			const why = explain(rules(), path);
-			if (!why.included)
-				return failed(
-					`Still excluded by the rule on line ${why.rule?.line} (${why.rule?.text})` +
-						(why.matched && why.matched !== path ? `, which matches the folder ${why.matched}` : '') +
-						'.'
-				);
-		}
-		let itemId: number | undefined;
-		if (item) {
-			const r = await restoreRemoved(item.id);
+		if (key.startsWith('id:')) {
+			const item = getItem(Number(key.slice(3)));
+			if (!item) return failed('Nothing to restore.');
+			const r = await restoreItem(item.id);
 			if (!r.ok) return failed(r.message ?? "Couldn't index it.");
-			itemId = item.id;
-		} else {
-			await reconcileNow(); // indexes newly included files, this one among them
-			itemId = itemAt(path!)?.id;
-			if (itemId === undefined) return failed("It's included again but couldn't be indexed; see Indexing, above.");
+			return { action: 'restore' as const, key, restored: item.title, href: `/item/${item.id}/` };
 		}
-		return { action: 'restore' as const, key, restored: item?.title ?? basename(path!), href: `/item/${itemId}/` };
+		// Only its exclude rule is left (no item): include the path again and index what's there.
+		const path = key.startsWith('path:') ? key.slice(5) : null;
+		if (!path) return failed('Nothing to restore.');
+		await unexcludeExactPath(path);
+		const why = explain(rules(), path);
+		if (!why.included)
+			return failed(
+				`Still excluded by the rule on line ${why.rule?.line} (${why.rule?.text})` +
+					(why.matched && why.matched !== path ? `, which matches the folder ${why.matched}` : '') +
+					'.'
+			);
+		await reconcileNow(); // indexes newly included files, this one among them
+		const itemId = itemAt(path)?.id;
+		if (itemId === undefined) return failed("It's included again but couldn't be indexed; see Indexing, above.");
+		return { action: 'restore' as const, key, restored: basename(path), href: `/item/${itemId}/` };
 	},
 	/**
 	 * Drop a removed item for good: its row goes, and with it its cards, arrows and folder. A file

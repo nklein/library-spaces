@@ -145,13 +145,24 @@ export interface SpaceData {
 /** Changes the canvas sends to POST /spaces/:id. */
 export type SpaceOp =
 	| { op: 'view'; scale: number; center_x: number; center_y: number }
-	| { op: 'place'; cards: SpaceCard[] }
-	| { op: 'remove'; item_ids: number[] }
+	/**
+	 * `panel`: put on with the 📁 panel; the record of this opening of it so far (null for its first
+	 * change). Returns the record with these added.
+	 */
+	| { op: 'place'; cards: SpaceCard[]; panel?: string | null }
+	/**
+	 * Cards dragged to new places: saved like `place`, and returns the undo record. `after` is the
+	 * tab's record of its last move, if moving the same cards again may combine with it.
+	 */
+	| { op: 'move'; cards: SpaceCard[]; after?: string }
+	/** `panel`: as for `place`. */
+	| { op: 'remove'; item_ids: number[]; panel?: string | null }
 	| { op: 'arrow'; from_item: number; to_item: number; style: ArrowStyle }
 	| { op: 'bend'; id: number; bend_x: number | null; bend_y: number | null }
-	| { op: 'unarrow'; ids: number[] }
+	| { op: 'delete'; item_ids: number[]; arrow_ids: number[] }
 	| { op: 'rename'; name: string }
-	| { op: 'tags'; tags: string[] }
+	/** `after`: the tab's last undo record, so a run of tag changes is undone together. */
+	| { op: 'tags'; tags: string[]; after?: string }
 	/** Copies the space (cards, arrows, tags, view); returns the copy's id. */
 	| { op: 'duplicate' }
 	/** This space was opened (with the dial, which doesn't reload the page): remember it. */

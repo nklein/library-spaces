@@ -1,8 +1,9 @@
 <script lang="ts">
 	import { applyAction, deserialize, enhance, type SubmitFunction } from '$app/forms';
-	import { afterNavigate, beforeNavigate, invalidateAll } from '$app/navigation';
+	import { afterNavigate, beforeNavigate, goto, invalidateAll } from '$app/navigation';
 	import { coverSrc, folderOf } from '#lib/browse.ts';
 	import TagInput from '#lib/components/TagInput.svelte';
+	import { keepUndo, keepUndoForNext, keptUndo, textUndo, undoAt } from '#lib/undo.ts';
 	import type { PageProps } from './$types';
 
 	let { data, form }: PageProps = $props();
@@ -49,6 +50,21 @@
 			await update({ reset: false });
 		};
 	};
+	// ---- Undo (⌘Z): the tab's last change, if it was made on this page ----
+
+	async function undoLast() {
+		await posting;
+		const r = await undoAt(`item:${item.id}`);
+		if (r?.href) await goto(r.href);
+		else if (r) await invalidateAll();
+	}
+	function onkeydown(e: KeyboardEvent) {
+		if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z' && !e.shiftKey && !textUndo(e.target)) {
+			e.preventDefault();
+			void undoLast();
+		}
+	}
+
 	beforeNavigate(({ cancel, type }) => {
 		if (!unsaved) return;
 		// Closing or reloading the tab: the browser asks by itself (it ignores the message).
@@ -66,11 +82,22 @@
 	let ownTags = $derived(data.tags.filter((t) => !t.fromFile).map((t) => t.tag));
 	let tagError = $state('');
 	/** Send a list (tags, spaces) to one of this page's actions; returns what went wrong, if anything. */
-	async function postList(action: string, field: string, values: string[], what: string) {
+	// One at a time: a change sends the last one's undo record, so it has to have come back.
+	let posting: Promise<unknown> = Promise.resolve();
+	function postList(action: string, field: string, values: string[], what: string): Promise<string> {
+		const p = posting.then(() => postListNow(action, field, values, what));
+		posting = p.catch(() => {});
+		return p;
+	}
+	async function postListNow(action: string, field: string, values: string[], what: string) {
 		const body = new FormData();
 		for (const v of values) body.append(field, v);
+		const last = keptUndo(`item:${item.id}`);
+		if (last) body.append('undo', last);
 		const res = await fetch(`?/${action}`, { method: 'POST', body, headers: { 'x-sveltekit-action': 'true' } });
 		const result = deserialize(await res.text());
+		// An undoable change comes back with its record, for ⌘Z.
+		if (result.type === 'success' && typeof result.data?.undo === 'string') keepUndo(`item:${item.id}`, result.data.undo);
 		await invalidateAll();
 		return result.type === 'failure' ? String(result.data?.error ?? `Couldn’t save the ${what}.`) : result.type === 'error' ? `Couldn’t save the ${what}.` : '';
 	}
@@ -125,8 +152,11 @@
 	 * position back, so you land near where it was), rather than to a fixed page.
 	 */
 	const removed: SubmitFunction = () => async ({ result }) => {
-		if (result.type === 'redirect' && cameFromApp) history.back();
-		else await applyAction(result);
+		if (result.type !== 'success' || !result.data?.removed) return applyAction(result);
+		// This page goes away with it, so ⌘Z on the page it leads to brings it back.
+		keepUndoForNext(String(result.data.undo), `Removed “${result.data.title}” from the library. ⌘Z to undo.`);
+		if (cameFromApp) history.back();
+		else await goto(String(result.data.to));
 	};
 </script>
 
@@ -373,7 +403,7 @@
 {/if}
 {/if}
 
-<svelte:window onbeforeunload={(e) => { if (unsaved) e.preventDefault(); }} />
+<svelte:window {onkeydown} onbeforeunload={(e) => { if (unsaved) e.preventDefault(); }} />
 
 <style>
 	.head { display: flex; justify-content: space-between; gap: 1rem; align-items: flex-start; margin-bottom: 1rem; }

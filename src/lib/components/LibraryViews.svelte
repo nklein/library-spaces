@@ -5,6 +5,7 @@
 	import { page } from '$app/state';
 	import { crumbsFor, subfolderOf as relativeFolder, type Folder } from '#lib/browse.ts';
 	import { KINDS, type Item, type ItemKind } from '#lib/types.ts';
+	import { keepUndoForNext } from '#lib/undo.ts';
 	import ItemCard from './ItemCard.svelte';
 
 	/** The Grid, List and By type views of the library, browsing by folder unless flattened. */
@@ -166,7 +167,17 @@
 						method="POST"
 						action={action('removeFolder')}
 						use:enhance={({ cancel }) => {
-							if (!confirm(`Remove "${folderName}" from the library?`)) cancel();
+							if (!confirm(`Remove "${folderName}" from the library?`)) {
+								cancel();
+								return;
+							}
+							return async ({ result, update }) => {
+								if (result.type !== 'success' || !result.data?.removedFolder) return update();
+								// Undone from the parent folder, which says so.
+								const { removedFolder, undo, to } = result.data;
+								keepUndoForNext(String(undo), `Removed the folder “${removedFolder}” from the library. ⌘Z to undo.`);
+								await goto(String(to));
+							};
 						}}
 					>
 						<input type="hidden" name="dir" value={data.dir} />

@@ -2,9 +2,27 @@
 	import 'katex/dist/katex.min.css';
 	import '../app.css';
 	import { page } from '$app/state';
+	import { afterNavigate, goto, invalidateAll } from '$app/navigation';
+	import { note } from '#lib/note.svelte.ts';
+	import { arriveAt, placeOf, textUndo, undoAt } from '#lib/undo.ts';
 	import type { LayoutProps } from './$types';
 
 	let { children }: LayoutProps = $props();
+
+	// Undo only works on the page the change was made on: going elsewhere lets go of it.
+	afterNavigate(() => arriveAt(placeOf(page.url, page.data)));
+
+	// ⌘Z on pages without their own (spaces and item pages have theirs): the Library views and
+	// the rest, where a removal is undone from the page it led to.
+	async function onkeydown(e: KeyboardEvent) {
+		if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== 'z' || e.shiftKey || textUndo(e.target)) return;
+		const where = placeOf(page.url, page.data);
+		if (where.startsWith('space:') || where.startsWith('item:')) return;
+		e.preventDefault();
+		const r = await undoAt(where);
+		if (r?.href) await goto(r.href);
+		else if (r) await invalidateAll();
+	}
 
 	const nav = [
 		{ href: '/search', label: 'Search & ask' },
@@ -65,3 +83,15 @@
 <main class:full={page.data.fullBleed}>
 	{@render children()}
 </main>
+
+{#if note.text}<p class="note" role="status">{note.text}</p>{/if}
+
+<svelte:window {onkeydown} />
+
+<style>
+	.note {
+		position: fixed; left: 50%; bottom: 0.75rem; transform: translateX(-50%); z-index: 20; margin: 0;
+		max-width: calc(100% - 2rem); padding: 0.35rem 0.8rem; font-size: 0.85rem; background: var(--surface);
+		border: 1px solid var(--accent); border-radius: 8px; box-shadow: 0 2px 8px rgb(0 0 0 / 0.15);
+	}
+</style>

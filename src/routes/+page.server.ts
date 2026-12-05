@@ -15,6 +15,7 @@ import { cleanFolder } from '#lib/browse.ts';
 import { cleanTags, hasAllTags, tagOptions } from '#lib/tags.ts';
 import { ensureFolder, folderItem, managedSymlinks, removeFolder } from '#lib/server/folders.ts';
 import { saveLink, saveNote, saveUpload, type SyncEvent } from '#lib/server/sync.ts';
+import { recordRemoveFolder } from '#lib/server/undo.ts';
 import type { Actions, PageServerLoad } from './$types';
 
 const VIEWS = ['spaces', 'grid', 'list', 'kinds'] as const;
@@ -140,16 +141,22 @@ export const actions: Actions = {
 			return fail(400, { folderError: `A folder named "${name}" was removed; restore it on the Controls page.` });
 		ensureFolder(path);
 	},
-	/** "Remove from library" for a whole folder; restorable from the Controls page. */
+	/**
+	 * "Remove from library" for a whole folder; restorable from the Controls page, or with ⌘Z on
+	 * the page the tab goes to (its parent folder), which the record brings back here.
+	 */
 	removeFolder: async ({ request, url }) => {
 		const dir = cleanFolder(String((await request.formData()).get('dir') ?? ''));
 		if (!dir) return fail(400, { folderError: 'The top level of the library can’t be removed.' });
-		await removeFolder(dir);
+		if (folderItem(dir)?.removed_at) return fail(400, { folderError: 'That folder was removed already.' });
 		const p = new URLSearchParams(url.searchParams);
+		p.delete('/removeFolder');
+		p.set('dir', dir);
+		const undo = recordRemoveFolder(dir, `/?${p}`);
+		await removeFolder(dir);
 		const parent = dir.split('/').slice(0, -1).join('/');
 		if (parent) p.set('dir', parent);
 		else p.delete('dir');
-		p.delete('/removeFolder');
-		redirect(303, `/?${p}`);
+		return { removedFolder: dir.split('/').at(-1), undo, to: `/?${p}` };
 	}
 };

@@ -1,5 +1,6 @@
 import { error, fail, redirect } from '@sveltejs/kit';
 import { folderOf, folderPathOf } from '#lib/browse.ts';
+import { recordItemSpaces, recordItemTags, recordRemoveItem } from '#lib/server/undo.ts';
 import { allItemTags, getItem, itemTags, setItemTags, softRemoveItem } from '#lib/server/db.ts';
 import { itemSpaces, listSpaces, setItemSpaces, spaceLabels } from '#lib/server/spaces.ts';
 import { cleanTags } from '#lib/tags.ts';
@@ -92,11 +93,15 @@ export const actions: Actions = {
 	tags: async ({ params, request }) => {
 		const item = getItem(Number(params.id));
 		if (!item) return fail(404, { error: 'Not found.' });
+		const form = await request.formData();
+		// The tab's last record comes along, so a run of tag changes is undone together.
+		const undo = recordItemTags(item.id, form.get('undo'));
 		try {
-			setItemTags(item.id, cleanTags((await request.formData()).getAll('tag')), false);
+			setItemTags(item.id, cleanTags(form.getAll('tag')), false);
 		} catch (e) {
 			return fail(400, { error: e instanceof Error ? e.message : String(e) });
 		}
+		return { undo };
 	},
 	/** New text for the file (from Edit), saved unless the file changed since editing began. */
 	edit: async ({ params, request }) => {
@@ -114,11 +119,15 @@ export const actions: Actions = {
 	spaces: async ({ params, request }) => {
 		const item = getItem(Number(params.id));
 		if (!item) return fail(404, { error: 'Not found.' });
+		const form = await request.formData();
+		let undo: string;
 		try {
-			setItemSpaces(item.id, (await request.formData()).getAll('space').map(String));
+			// The tab's last record comes along, so a run of changes is undone together.
+			undo = recordItemSpaces(item.id, form.get('undo'), () => setItemSpaces(item.id, form.getAll('space').map(String)));
 		} catch (e) {
 			return fail(400, { error: e instanceof Error ? e.message : String(e) });
 		}
+		return { undo };
 	},
 	/**
 	 * Fetch a link's page again and re-index its text. An indexed link whose page can't be
@@ -149,16 +158,20 @@ export const actions: Actions = {
 	 */
 	delete: async ({ params }) => {
 		const item = getItem(Number(params.id));
-		if (item) {
-			// Mark it removed first: adding the rule re-applies the rules, which would otherwise
-			// delete it outright as newly excluded.
-			softRemoveItem(item.id);
-			if (item.file_path)
-				await excludeExactPath(item.file_path, `Removed from library ${new Date().toISOString().slice(0, 10)}`);
-		}
-		// The page normally goes back to where you came from instead (see +page.svelte); this is
-		// for when there's nowhere to go back to: the Grid view of the item's folder.
-		const dir = item ? folderOf(item) : '';
-		redirect(303, `/?view=grid${dir ? `&dir=${encodeURIComponent(dir)}` : ''}`);
+		if (!item) return fail(404, { error: 'Not found.' });
+		// Mark it removed first: adding the rule re-applies the rules, which would otherwise
+		// delete it outright as newly excluded.
+		softRemoveItem(item.id);
+		if (item.file_path)
+			await excludeExactPath(item.file_path, `Removed from library ${new Date().toISOString().slice(0, 10)}`);
+		// The page goes back to where you came from (see +page.svelte), or if there's nowhere to go
+		// back to, to `to`: the Grid view of the item's folder. Either way, ⌘Z there brings it back.
+		const dir = folderOf(item);
+		return {
+			removed: true,
+			undo: recordRemoveItem(item),
+			title: item.title,
+			to: `/?view=grid${dir ? `&dir=${encodeURIComponent(dir)}` : ''}`
+		};
 	}
 };
