@@ -206,7 +206,8 @@ Command-line importers in `tools/` turn other services' exports into Markdown fi
 matter; point them at a folder in `data/managed/` and the library indexes what they write. They have
 no dependencies beyond Node.
 
-- `node tools/storygraph.mjs <StoryGraphExport.csv> <out-dir> [--limit N] [--no-covers]`: one file
+- `node tools/storygraph.mjs <out-dir> <StoryGraphExport.csv> [--limit N] [--no-covers]` (or `npm run tool:storygraph <StoryGraphExport.csv>`,
+  into `data/managed/books/storygraph`): one file
   per book (title, authors, ISBN, status, dates, rating, tags, review, links to StoryGraph and Open
   Library, …), tagged `storygraph` and `book` besides its own tags, with an Open Library cover
   linked by cover ID (looked up once per ISBN, at most one a second, and cached in
@@ -229,6 +230,14 @@ no dependencies beyond Node.
   files of books no longer in the export are reported. Files edited by hand (say, to point `cover` at another edition's) are left alone,
   though they no longer get StoryGraph's changes; the tool keeps hashes of what it wrote in
   `<out-dir>/.written.json` to tell.
+- `node tools/pick-covers.mjs <storygraph-dir> <cover-art-dir> [--browser "Brave Browser"] [--no-open]`
+  (or `npm run tool:pick-covers`, for `data/managed/books/storygraph` and `data/managed/books/cover-art`):
+  goes through the StoryGraph books with no cover, most recently changed first, asking for each
+  whether to search; yes opens a Google Images search in the browser and asks for the image's URL
+  (an image address, a Google Images result link, or a `data:` URL). The image is saved in
+  `<cover-art-dir>`, named like the book's file, and listed in `.covers-manual.json`; a bad URL
+  can be retried, Enter skips, `q` stops. Run the importer afterwards to write the covers in. Both
+  folders must be in the same tree, as the cover is a path from its top.
 
 Key files: `src/lib/server/{sync,folders,rules,ingest,search,render,db,migrate,models,paths}.ts`, settings in `src/env.ts`.
 

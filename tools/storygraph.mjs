@@ -2,7 +2,8 @@
 /**
  * StoryGraph export → Markdown files with front matter, one per book.
  *
- *     node tools/storygraph.mjs <StoryGraphExport.csv> <out-dir> [--limit N] [--no-covers]
+ *     node tools/storygraph.mjs <out-dir> <StoryGraphExport.csv> [--limit N] [--no-covers]
+ *     npm run tool:storygraph <StoryGraphExport.csv>   (into data/managed/books/storygraph)
  *
  * Each book becomes <out-dir>/<folder>/<title-slug>-<isbn>.md: front matter (title, authors, isbn,
  * status, dates, rating, tags, cover, …) and the review, if any, as the body. Every book is
@@ -56,7 +57,7 @@ const flag = (name) => {
 };
 const limit = Number(flag('--limit') ?? Infinity);
 const covers = !flag('--no-covers');
-const [csvPath, outDir] = args;
+const [outDir, csvPath] = args;
 // GOOGLE_BOOKS_KEY can be in the repository's .env (gitignored) rather than the environment.
 try {
 	process.loadEnvFile(join(dirname(fileURLToPath(import.meta.url)), '..', '.env'));
@@ -65,7 +66,7 @@ try {
 }
 const googleKey = process.env.GOOGLE_BOOKS_KEY;
 if (!csvPath || !outDir) {
-	console.error('Usage: node tools/storygraph.mjs <StoryGraphExport.csv> <out-dir> [--limit N] [--no-covers]');
+	console.error('Usage: node tools/storygraph.mjs <out-dir> <StoryGraphExport.csv> [--limit N] [--no-covers]');
 	process.exit(2);
 }
 
