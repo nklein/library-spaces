@@ -40,7 +40,8 @@
 			? // Everything below that matches, after the subfolders with matches (counting only those).
 				{ folders: browse(matching, dir).folders, items: byTitle(matching) }
 			: flat
-				? { folders: [] as Folder[], items: byTitle(below) }
+				? // Everything below, after this folder's subfolders (still there to go further down).
+					{ folders: browse(items, dir, dirs).folders, items: byTitle(below) }
 				: browse(items, dir, dirs)
 	);
 	const options = $derived(tagOptions(tags.length ? shown.items : below, tags));
