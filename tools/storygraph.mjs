@@ -32,7 +32,8 @@
  * run lists it, and deleting it makes the next run write it afresh.
  *
  * Covers come from Open Library: the book's record (looked up once per ISBN, at most one a second,
- * cached in <out-dir>/.covers.json) names its cover ID, and the cover is linked by ID, which unlike
+ * cached in <out-dir>/.covers.json) names its cover ID, or failing that its work's record (the
+ * book in all its editions) names some edition's, and the cover is linked by ID, which unlike
  * lookups by ISBN isn't rate-limited. `?default=false` makes a missing cover fail, so the card
  * shows the excerpt instead. --no-covers skips the lookups.
  *
@@ -137,24 +138,52 @@ let coverCache = {};
 /** When the last lookup started: lookups are at least a second apart, to be gentle with Open Library. */
 let lastLookup = 0;
 
-/** Open Library's cover ID for an ISBN, or null. Cached, including misses. */
-async function coverId(isbn) {
-	if (isbn in coverCache) return coverCache[isbn];
-	let id = null;
+/** An Open Library record (`/isbn/…`, `/works/…`), null if there's none; throws on other failures. */
+async function openLibrary(path) {
 	await new Promise((r) => setTimeout(r, Math.max(0, lastLookup + 1000 - Date.now())));
 	lastLookup = Date.now();
+	const res = await fetch(`https://openlibrary.org${path}.json`, {
+		headers: { 'user-agent': 'library-spaces storygraph import' },
+		signal: AbortSignal.timeout(20000)
+	});
+	if (res.ok) return res.json();
+	if (res.status === 404) return null;
+	throw new Error(`${res.status} ${res.statusText}`);
+}
+
+const firstCover = (record) => (record?.covers ?? []).find((c) => c > 0) ?? null;
+
+/**
+ * Open Library's cover ID for an ISBN, or null. The edition's own cover if it has one, otherwise
+ * the first cover of its work (some edition of the same book), if that image is there. Cached:
+ * a miss after both is 0. (Misses cached before works were tried are null, and are tried again.)
+ */
+async function coverId(isbn) {
+	const cached = coverCache[isbn];
+	if (typeof cached === 'number') return cached || null;
+	let id = null;
 	try {
-		const res = await fetch(`https://openlibrary.org/isbn/${isbn}.json`, {
-			headers: { 'user-agent': 'library-spaces storygraph import' },
-			signal: AbortSignal.timeout(20000)
-		});
-		if (res.ok) id = ((await res.json()).covers ?? []).find((c) => c > 0) ?? null;
-		else if (res.status !== 404) throw new Error(`${res.status} ${res.statusText}`);
+		const edition = await openLibrary(`/isbn/${isbn}`);
+		id = firstCover(edition);
+		const work = edition?.works?.[0]?.key;
+		if (!id && work) {
+			const fromWork = firstCover(await openLibrary(work));
+			if (fromWork) {
+				const res = await fetch(`https://covers.openlibrary.org/b/id/${fromWork}-M.jpg?default=false`, {
+					method: 'HEAD',
+					headers: { 'user-agent': 'library-spaces storygraph import' },
+					signal: AbortSignal.timeout(20000)
+				});
+				if (res.ok) id = fromWork;
+				else if (res.status === 404) console.warn(`  no cover for ${isbn}: ${work}'s first cover (${fromWork}) isn't there`);
+				else throw new Error(`cover ${fromWork}: ${res.status} ${res.statusText}`);
+			}
+		}
 	} catch (e) {
 		console.warn(`  cover lookup for ${isbn} failed (${e.message}); will try again next run`);
 		return null; // not cached: a transient failure
 	}
-	coverCache[isbn] = id;
+	coverCache[isbn] = id ?? 0;
 	return id;
 }
 
