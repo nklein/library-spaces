@@ -175,7 +175,8 @@ async function fetchImage(input) {
 // ---- Going through them ----
 
 const googleImages = (b) =>
-	`https://www.google.com/search?tbm=isch&q=${encodeURIComponent(`${b.title.split(':')[0]} ${b.authors[0] ?? ''} book cover`)}`;
+	// tbs=isz:m: medium-sized images only, which suit a card.
+	`https://www.google.com/search?tbm=isch&tbs=isz:m&q=${encodeURIComponent(`${b.title.split(':')[0]} ${b.authors[0] ?? ''} book cover`)}`;
 
 // Lines are read as they come and queued, so answers typed (or piped) ahead aren't lost.
 const rl = createInterface({ input: process.stdin, output: process.stdout });
@@ -203,7 +204,8 @@ function finish() {
 
 console.log(`${todo.length} books without a cover, most recently changed first. q quits.\n`);
 for (const [i, b] of todo.entries()) {
-	console.log(`[${i + 1}/${todo.length}] ${b.title}${b.authors.length ? ` by ${b.authors.join(', ')}` : ''}`);
+	console.log(`[${i + 1}/${todo.length}] ${relative(bookDir, b.path)}`);
+	console.log(`  ${b.title}${b.authors.length ? ` by ${b.authors.join(', ')}` : ''}`);
 	const answer = (await ask('Search for a cover? [Y/n/q] ')).trim().toLowerCase();
 	if (answer === 'q') break;
 	if (answer && answer !== 'y' && answer !== 'yes') {

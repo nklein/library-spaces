@@ -233,7 +233,7 @@ no dependencies beyond Node.
 - `node tools/pick-covers.mjs <storygraph-dir> <cover-art-dir> [--browser "Brave Browser"] [--no-open]`
   (or `npm run tool:pick-covers`, for `data/managed/books/storygraph` and `data/managed/books/cover-art`):
   goes through the StoryGraph books with no cover, most recently changed first, asking for each
-  whether to search; yes opens a Google Images search in the browser and asks for the image's URL
+  whether to search; yes opens a Google Images search (medium-sized images) in the browser and asks for the image's URL
   (an image address, a Google Images result link, or a `data:` URL). The image is saved in
   `<cover-art-dir>`, named like the book's file, and listed in `.covers-manual.json`; a bad URL
   can be retried, Enter skips, `q` stops. Run the importer afterwards to write the covers in. Both
