@@ -230,13 +230,15 @@ no dependencies beyond Node.
   files of books no longer in the export are reported. Files edited by hand (say, to point `cover` at another edition's) are left alone,
   though they no longer get StoryGraph's changes; the tool keeps hashes of what it wrote in
   `<out-dir>/.written.json` to tell.
-- `node tools/pick-covers.mjs <storygraph-dir> <cover-art-dir> [--browser "Brave Browser"] [--no-open]`
+- `node tools/pick-covers.mjs <storygraph-dir> <cover-art-dir> [book.md …] [--browser "Brave Browser"] [--no-open]`
   (or `npm run tool:pick-covers`, for `data/managed/books/storygraph` and `data/managed/books/cover-art`):
   goes through the StoryGraph books with no cover, most recently changed first, asking for each
   whether to search; yes opens a Google Images search in the browser and asks for the image's URL
   (an image address, a Google Images result link, or a `data:` URL). The image is saved in
   `<cover-art-dir>`, named like the book's file, and listed in `.covers-manual.json`; a bad URL
-  can be retried, Enter skips, `q` stops. Run the importer afterwards to write the covers in. Both
+  can be retried, Enter skips, `q` stops. Books named after the folders (their files, relative to
+  `<storygraph-dir>`; through npm, `npm run tool:pick-covers -- read/…/a.md …`) are gone through
+  instead, covers or not, to replace poor ones. Run the importer afterwards to write the covers in. Both
   folders must be in the same tree, as the cover is a path from its top.
 
 Key files: `src/lib/server/{sync,folders,rules,ingest,search,render,db,migrate,models,paths}.ts`, settings in `src/env.ts`.

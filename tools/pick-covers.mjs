@@ -2,7 +2,7 @@
 /**
  * Pick covers by hand for StoryGraph books that have none.
  *
- *     node tools/pick-covers.mjs <storygraph-dir> <cover-art-dir> [--browser "Brave Browser"] [--no-open]
+ *     node tools/pick-covers.mjs <storygraph-dir> <cover-art-dir> [book.md …] [--browser "Brave Browser"] [--no-open]
  *     npm run tool:pick-covers   (data/managed/books/storygraph and data/managed/books/cover-art)
  *
  * Goes through the books in <storygraph-dir> whose files have no `cover`, most recently changed
@@ -11,6 +11,10 @@
  * image's URL. The image is downloaded into <cover-art-dir>, named like the book's file, and
  * listed in <storygraph-dir>/.covers-manual.json, which the StoryGraph importer
  * (tools/storygraph.mjs) writes into the book's file on its next run.
+ *
+ * Books named after the folders (their files, relative to <storygraph-dir>) are gone through
+ * instead, in that order, whether they have a cover or not: for replacing poor ones. A cover
+ * chosen here comes before any the importer looked up.
  *
  * Both folders have to be in the same tree (data/managed or data/unmanaged): the cover is given as
  * a path from the top of the tree ("/books/cover-art/a.jpg"), which keeps working when the
@@ -36,9 +40,13 @@ const flag = (name) => {
 };
 const browser = flag('--browser') ?? 'Brave Browser';
 const noOpen = !!flag('--no-open');
-const [bookDir, artDir] = args.map((a) => a && resolve(a));
+const [bookDir, artDir] = args.slice(0, 2).map((a) => a && resolve(a));
+/** Books named on the command line (their files, relative to <storygraph-dir>): just these, covers or not. */
+const named = args.slice(2);
 if (!bookDir || !artDir) {
-	console.error('Usage: node tools/pick-covers.mjs <storygraph-dir> <cover-art-dir> [--browser "Brave Browser"] [--no-open]');
+	console.error(
+		'Usage: node tools/pick-covers.mjs <storygraph-dir> <cover-art-dir> [book.md …] [--browser "Brave Browser"] [--no-open]'
+	);
 	process.exit(2);
 }
 
@@ -83,19 +91,32 @@ function frontMatter(text) {
 }
 
 const books = [];
+const bookAt = async (path) => {
+	const fm = frontMatter(await readFile(path, 'utf8'));
+	return fm && { ...fm, path, name: basename(path, '.md'), mtime: (await stat(path)).mtimeMs };
+};
 async function walk(dir) {
 	for (const e of await readdir(dir, { withFileTypes: true })) {
 		if (e.name.startsWith('.')) continue;
 		const path = join(dir, e.name);
 		if (e.isDirectory()) await walk(path);
 		else if (e.name.endsWith('.md')) {
-			const fm = frontMatter(await readFile(path, 'utf8'));
-			if (fm && !fm.cover) books.push({ ...fm, path, name: basename(path, '.md'), mtime: (await stat(path)).mtimeMs });
+			const book = await bookAt(path);
+			if (book && !book.cover) books.push(book);
 		}
 	}
 }
-await walk(bookDir);
-books.sort((a, b) => b.mtime - a.mtime);
+if (named.length) {
+	// In the order given; a cover they have already (a poor one) is replaced by the one chosen.
+	for (const rel of named) {
+		const book = await bookAt(resolve(bookDir, rel)).catch(() => null);
+		if (book) books.push(book);
+		else console.warn(`No book at ${rel} (relative to ${bookDir}); skipped.`);
+	}
+} else {
+	await walk(bookDir);
+	books.sort((a, b) => b.mtime - a.mtime);
+}
 
 const manualPath = join(bookDir, '.covers-manual.json');
 let manual;
@@ -129,8 +150,8 @@ async function put(path, data) {
 	await rename(tmp, path);
 }
 
-// Chosen already (this run's importer hasn't written them in yet): skipped.
-const todo = books.filter((b) => !chosen.has(looseKey(keyOf(b))));
+// Chosen already (this run's importer hasn't written them in yet): skipped, unless named.
+const todo = named.length ? books : books.filter((b) => !chosen.has(looseKey(keyOf(b))));
 if (!todo.length) {
 	console.log('Every book has a cover (or one chosen, waiting for the importer).');
 	process.exit(0);
@@ -209,7 +230,11 @@ function finish() {
 	process.exit(0);
 }
 
-console.log(`${todo.length} books without a cover, most recently changed first. q quits.\n`);
+console.log(
+	named.length
+		? `${todo.length} book${todo.length === 1 ? '' : 's'} as named. q quits.\n`
+		: `${todo.length} books without a cover, most recently changed first. q quits.\n`
+);
 for (const [i, b] of todo.entries()) {
 	console.log(`[${i + 1}/${todo.length}] ${relative(bookDir, b.path)}`);
 	console.log(`  ${b.title}${b.authors.length ? ` by ${b.authors.join(', ')}` : ''}`);
