@@ -12,6 +12,7 @@
 			spaces={data.spaces}
 			startId={data.space.id}
 			items={data.items}
+			dirs={data.dirs}
 			tagSuggestions={[...new Set(data.spaces.flatMap((s) => s.space.tags))].sort()}
 		/>
 	{/key}

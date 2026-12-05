@@ -282,6 +282,56 @@ async function walkFiles(
 	return out;
 }
 
+// ---- Folders on disk ----
+
+/**
+ * Every folder in either tree (merged, by path), so empty ones show in the library as well as
+ * those with items. Walked like the files are (excluded folders, links into the data folder and
+ * cycles skipped; symlinked folders followed), and kept for a minute or until the watcher sees a
+ * change: listing a folder shouldn't walk the trees each time.
+ */
+let diskFoldersCache: { at: number; dirs: Promise<string[]> } | null = null;
+const DISK_FOLDERS_MS = 60_000;
+export function diskFolders(): Promise<string[]> {
+	if (!diskFoldersCache || Date.now() - diskFoldersCache.at > DISK_FOLDERS_MS) {
+		const dirs = walkDirs().catch((e) => {
+			console.error('[files] listing folders failed:', e);
+			diskFoldersCache = null;
+			return [] as string[];
+		});
+		diskFoldersCache = { at: Date.now(), dirs };
+	}
+	return diskFoldersCache.dirs;
+}
+/** Something changed on disk (or a folder was made): list the folders afresh next time. */
+export const foldersChanged = () => {
+	diskFoldersCache = null;
+};
+
+async function walkDirs(): Promise<string[]> {
+	const out = new Set<string>();
+	for (const tree of TREES) {
+		const seen = new Set<string>();
+		const visit = async (dir: string, rel: string) => {
+			if (await isProtected(dir)) return;
+			const real = await realpath(dir).catch(() => null);
+			if (!real || seen.has(real)) return;
+			seen.add(real);
+			for (const e of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
+				if (!e.isDirectory() && !e.isSymbolicLink()) continue;
+				const abs = join(dir, e.name);
+				const sub = rel ? `${rel}/${e.name}` : e.name;
+				if (excludesEntry(rules(), `${sub}/`) || (await linksIntoData(abs))) continue;
+				if (!(await stat(abs).catch(() => null))?.isDirectory()) continue;
+				out.add(sub);
+				await visit(abs, sub);
+			}
+		};
+		await visit(paths[tree], '');
+	}
+	return [...out].sort();
+}
+
 /** Bring every file under the folder `rel` of a tree ('' for all of it) up to date. */
 async function syncTree(tree: Tree, rel: string, followLink?: (abs: string) => Promise<boolean> | boolean) {
 	const root = inTree(tree, rel);
@@ -515,13 +565,17 @@ export function startSync() {
 	// link itself changing (which is how `touch -h` asks for a folder to be checked).
 	g.__libraryTreeWatchers = TREES.map((tree) =>
 		watch(paths[tree], { recursive: true }, (_type, name) => {
+			foldersChanged(); // a folder may have come or gone
 			if (name) later(tree, name.split(sep).join('/'));
 		})
 	);
 	if (!g.__libraryRulesHooked) {
 		g.__libraryRulesHooked = true;
 		watchRules();
-		onRulesChanged(() => void reconcileNow());
+		onRulesChanged(() => {
+			foldersChanged(); // excluded folders come or go
+			void reconcileNow();
+		});
 	}
 	console.log(`[files] watching ${paths.managed} and ${paths.unmanaged}`);
 	// Rules may have been edited while the app was stopped.

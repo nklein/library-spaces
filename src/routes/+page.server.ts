@@ -13,15 +13,17 @@ import { KINDS, type ItemKind, type SpaceData } from '#lib/types.ts';
 import { error, fail, redirect } from '@sveltejs/kit';
 import { cleanFolder } from '#lib/browse.ts';
 import { cleanTags, hasAllTags, tagOptions } from '#lib/tags.ts';
-import { ensureFolder, folderItem, managedSymlinks, removeFolder } from '#lib/server/folders.ts';
-import { saveLink, saveNote, saveUpload, type SyncEvent } from '#lib/server/sync.ts';
+import { folderItem, managedSymlinks, removeFolder } from '#lib/server/folders.ts';
+import { diskFolders, foldersChanged, saveLink, saveNote, saveUpload, type SyncEvent } from '#lib/server/sync.ts';
+import { paths, within } from '#lib/server/paths.ts';
+import { mkdir } from 'node:fs/promises';
 import { recordRemoveFolder } from '#lib/server/undo.ts';
 import type { Actions, PageServerLoad } from './$types';
 
 const VIEWS = ['spaces', 'grid', 'list', 'kinds'] as const;
 type View = (typeof VIEWS)[number];
 
-export const load: PageServerLoad = ({ url }) => {
+export const load: PageServerLoad = async ({ url }) => {
 	// Plain "/" (the Library link) goes back to the Library page you were last on.
 	if (!url.search) {
 		const last = lastLibraryPage();
@@ -51,6 +53,7 @@ export const load: PageServerLoad = ({ url }) => {
 			space,
 			spaces,
 			items: shown,
+			dirs: await diskFolders(),
 			counts
 		};
 	}
@@ -77,7 +80,8 @@ export const load: PageServerLoad = ({ url }) => {
 		return { view, kind, dir, flat, tags, tagOptions: tagOptions(items, tags), folders: [] as Folder[], items, counts, strayLinks };
 	}
 	const options = tagOptions(below, []);
-	const { folders, items } = browse(all, dir);
+	// Folders on disk show even when empty, but not when showing one type: only folders with it.
+	const { folders, items } = browse(all, dir, kind ? [] : await diskFolders());
 	// Without Folders, everything below is listed, and this folder's subfolders still lead on down.
 	if (flat) return { view, kind, dir, flat, tags, tagOptions: options, folders, items: below, counts, strayLinks };
 	return { view, kind, dir, flat, tags, tagOptions: options, folders, items, counts, strayLinks };
@@ -131,7 +135,10 @@ export const actions: Actions = {
 			return fail(500, { addError: message(e) });
 		}
 	},
-	/** A new (empty) folder inside the one being shown. */
+	/**
+	 * A new (empty) folder inside the one being shown: a directory in data/managed (even inside a
+	 * folder from data/unmanaged, which is never written to; the two are shown merged).
+	 */
 	newFolder: async ({ request }) => {
 		const form = await request.formData();
 		const name = String(form.get('folderName') ?? '').trim();
@@ -140,7 +147,12 @@ export const actions: Actions = {
 		const path = dir ? `${dir}/${name}` : name;
 		if (folderItem(path)?.removed_at)
 			return fail(400, { folderError: `A folder named "${name}" was removed; restore it on the Controls page.` });
-		ensureFolder(path);
+		try {
+			await mkdir(within(paths.managed, path), { recursive: true });
+		} catch (e) {
+			return fail(500, { folderError: `Couldn’t make the folder: ${message(e)}` });
+		}
+		foldersChanged();
 	},
 	/**
 	 * "Remove from library" for a whole folder; restorable from the Controls page, or with ⌘Z on

@@ -38,12 +38,15 @@
 		spaces,
 		startId,
 		items,
+		dirs = [],
 		tagSuggestions = []
 	}: {
 		spaces: SpaceData[];
 		/** The space to show first. */
 		startId: number;
 		items: Item[];
+		/** Folders on disk, for the 📁 panel (empty ones too). */
+		dirs?: string[];
 		/** Tags used on other spaces. */
 		tagSuggestions?: string[];
 	} = $props();
@@ -1765,7 +1768,7 @@
 
 	{#if tool === 'folder'}
 		<div class="panel" data-ui>
-			<FolderPicker items={allItems} {inSpace} ontoggle={toggleItem} onaddall={addItems} onfolder={toggleFolder} />
+			<FolderPicker items={allItems} {dirs} {inSpace} ontoggle={toggleItem} onaddall={addItems} onfolder={toggleFolder} />
 		</div>
 	{:else if !placed.length}
 		<p class="hint" data-ui>

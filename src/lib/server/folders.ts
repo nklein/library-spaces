@@ -19,11 +19,10 @@ import {
 import { dropThumbnails } from './thumbs';
 
 /**
- * Folders of the library. Most folders exist only because items are in them (their files'
- * folders, or links and notes shown there). A folder item (kind 'folder') stands for one
- * explicitly: made when a folder is created empty, put on a space, or removed from the library.
- * These folders are virtual: creating one makes no directory on disk, so only links and notes
- * can be put in it (files appear where they are in their trees).
+ * Folders of the library: directories in either tree (shown merged, empty ones too; see
+ * diskFolders in sync.ts), and the folders items are shown in. "+ Folder here" makes a directory
+ * in data/managed. A folder item (kind 'folder') stands for a folder explicitly: made when one is
+ * put on a space as a card, or removed from the library.
  */
 
 /** The folder item for `path`, removed or not, if there is one. */

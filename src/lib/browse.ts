@@ -48,10 +48,18 @@ export function byTitle<T extends Pick<Item, 'id' | 'title'>>(items: T[]): T[] {
 export const inside = (folder: string, dir: string) =>
 	!dir || folder === dir || folder.startsWith(`${dir}/`);
 
-/** The subfolders of `dir` (with item counts, including nested items) and the items directly in it. */
-export function browse(items: Item[], dir: string): { folders: Folder[]; items: Item[] } {
+/**
+ * The subfolders of `dir` (with item counts, including nested items) and the items directly in
+ * it. `dirs` are folders on disk (see diskFolders): those below `dir` show too, even empty.
+ */
+export function browse(items: Item[], dir: string, dirs: string[] = []): { folders: Folder[]; items: Item[] } {
 	const prefix = dir ? `${dir}/` : '';
 	const folders = new Map<string, Folder>();
+	for (const path of dirs) {
+		if (path === dir || !path.startsWith(prefix)) continue;
+		const name = path.slice(prefix.length).split('/')[0];
+		if (!folders.has(name)) folders.set(name, { name, dir: prefix + name, count: 0 });
+	}
 	const here: Item[] = [];
 	for (const item of items) {
 		if (item.kind === 'folder') {

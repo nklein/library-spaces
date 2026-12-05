@@ -10,12 +10,15 @@
 	 */
 	let {
 		items,
+		dirs = [],
 		inSpace,
 		ontoggle,
 		onaddall,
 		onfolder
 	}: {
 		items: Item[];
+		/** Folders on disk: empty ones show too. */
+		dirs?: string[];
 		inSpace: Set<number>;
 		ontoggle: (item: Item, add: boolean) => void;
 		/** Put all of these on the space (⌘A: everything shown). */
@@ -36,7 +39,7 @@
 			? { folders: [] as Folder[], items: byTitle(below.filter((i) => hasAllTags(i.tags, tags))) }
 			: flat
 				? { folders: [] as Folder[], items: byTitle(below) }
-				: browse(items, dir)
+				: browse(items, dir, dirs)
 	);
 	const options = $derived(tagOptions(tags.length ? shown.items : below, tags));
 	const grouped = $derived(

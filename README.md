@@ -112,9 +112,9 @@ in Docker, hosted models, getting files in and out, backups, and keeping it priv
   after the current folder's subfolders (still there to go further down).
   Everything is listed by title, A–Z, numbers by value and ignoring a leading "The", "A" or
   "An" ("The Complete Stories" goes under C).
-  Everything appears in the folder its file is in. Folders exist as long as something appears
-  in them, or when made with "+ Folder here" (virtual: no directory is made on disk until
-  something is added there). "Remove folder" removes a folder and everything in it, like "Remove from
+  Everything appears in the folder its file is in. Folders are directories in either tree, shown
+  even when empty (unless an index rule excludes them), plus any folder something appears in;
+  "+ Folder here" makes a directory in `data/managed/`. "Remove folder" removes a folder and everything in it, like "Remove from
   library": one exclude rule covers its files, and the Controls page lists it as one entry to
   Restore, Delete (which also deletes its directory in `data/managed/`) or Forget (for folders with
   anything in `data/unmanaged/`: what's in `data/managed/` is deleted, nothing else is touched). The 📁
