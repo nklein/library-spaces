@@ -108,7 +108,8 @@ in Docker, hosted models, getting files in and out, backups, and keeping it priv
   ImageMagick (`magick`, which must be installed) and kept in `data/thumbs/` (safe to delete);
   the item page shows the original.
 - **Library** (`/`): grid, list and by-type views, filterable by type. All of them browse by
-  folder; the Folders switch turns that off to show everything at and below the current folder.
+  folder; the Folders switch turns that off to show everything at and below the current folder,
+  after the current folder's subfolders (still there to go further down).
   Everything is listed by title, A–Z, numbers by value and ignoring a leading "The", "A" or
   "An" ("The Complete Stories" goes under C).
   Everything appears in the folder its file is in. Folders exist as long as something appears

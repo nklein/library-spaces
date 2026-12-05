@@ -77,8 +77,9 @@ export const load: PageServerLoad = ({ url }) => {
 		return { view, kind, dir, flat, tags, tagOptions: tagOptions(items, tags), folders: [] as Folder[], items, counts, strayLinks };
 	}
 	const options = tagOptions(below, []);
-	if (flat) return { view, kind, dir, flat, tags, tagOptions: options, folders: [] as Folder[], items: below, counts, strayLinks };
 	const { folders, items } = browse(all, dir);
+	// Without Folders, everything below is listed, and this folder's subfolders still lead on down.
+	if (flat) return { view, kind, dir, flat, tags, tagOptions: options, folders, items: below, counts, strayLinks };
 	return { view, kind, dir, flat, tags, tagOptions: options, folders, items, counts, strayLinks };
 };
 
