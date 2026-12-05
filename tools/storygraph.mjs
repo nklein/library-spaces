@@ -137,11 +137,14 @@ const coverCachePath = join(outDir, '.covers.json');
 let coverCache = {};
 /** When the last lookup started: lookups are at least a second apart, to be gentle with Open Library. */
 let lastLookup = 0;
+/** Open Library requests made this run, for the progress lines. */
+let lookups = 0;
 
 /** An Open Library record (`/isbn/…`, `/works/…`), null if there's none; throws on other failures. */
 async function openLibrary(path) {
 	await new Promise((r) => setTimeout(r, Math.max(0, lastLookup + 1000 - Date.now())));
 	lastLookup = Date.now();
+	lookups++;
 	const res = await fetch(`https://openlibrary.org${path}.json`, {
 		headers: { 'user-agent': 'library-spaces storygraph import' },
 		signal: AbortSignal.timeout(20000)
@@ -339,7 +342,18 @@ const byName = new Map(files.map((f) => [f.name, f]));
 
 const rows = parseCsv(await readFile(csvPath, 'utf8')).slice(0, limit);
 const books = [];
-for (const row of rows) books.push(await bookFile(row));
+// Cover lookups are paced, so this can take a while: say how far along it is, every 20 books
+// (but not more than every few seconds, so books with cached covers don't flood the output).
+console.log(`Preparing ${rows.length} books${covers ? ' (looking up covers on Open Library as needed)' : ''}…`);
+let lastReport = Date.now();
+for (const row of rows) {
+	books.push(await bookFile(row));
+	const n = books.length;
+	if ((n % 20 === 0 && Date.now() - lastReport > 5000) || n === rows.length) {
+		lastReport = Date.now();
+		console.log(`  ${n}/${rows.length} books${covers ? `, ${lookups} Open Library lookups` : ''}`);
+	}
+}
 
 /** File names used in this run: StoryGraph can list a book twice (with no ISBN to tell them apart). */
 const used = new Set();
