@@ -175,8 +175,9 @@ async function fetchImage(input) {
 // ---- Going through them ----
 
 const googleImages = (b) =>
-	// tbs=isz:m: medium-sized images only, which suit a card.
-	`https://www.google.com/search?tbm=isch&tbs=isz:m&q=${encodeURIComponent(`${b.title.split(':')[0]} ${b.authors[0] ?? ''} book cover`)}`;
+	// tbs=isz:m: medium-sized images only, which suit a card. "goodreads" puts its covers first:
+	// they're good quality and usually a good size.
+	`https://www.google.com/search?tbm=isch&tbs=isz:m&q=${encodeURIComponent(`${b.title.split(':')[0]} ${b.authors[0] ?? ''} book cover goodreads`)}`;
 
 // Lines are read as they come and queued, so answers typed (or piped) ahead aren't lost.
 const rl = createInterface({ input: process.stdin, output: process.stdout });
