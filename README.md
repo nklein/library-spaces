@@ -211,7 +211,9 @@ no dependencies beyond Node.
   linked by cover ID (looked up once per ISBN, at most one a second, and cached in
   `<out-dir>/.covers.json`; an edition with no cover of its own gets its work's first cover, from
   some other edition, and a book with no ISBN, or no cover either way, gets one by searching for
-  its title and author, if a result has the same title and author). Books go in folders by status and month:
+  its title and author, if a result has the same title and author). With `GOOGLE_BOOKS_KEY` set
+  (in the environment or in `.env`), Google Books is tried last, by ISBN and then by title and
+  author; its covers are smaller. The run ends by saying how many books still have no cover. Books go in folders by status and month:
   `read/<year>/<month>` by the most recent reading, `to-read/<year>/<month>` by date added, and so
   on. Run it again after a new export: books are matched by ISBN, moved if their folder changed
   (the library follows them, so they keep their places on spaces), rewritten only if they changed,

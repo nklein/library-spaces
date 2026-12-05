@@ -36,13 +36,16 @@
  * book in all its editions) names some edition's; failing both, or with no ISBN, a search by
  * title and author finds one. The cover is linked by ID, which unlike lookups by ISBN isn't
  * rate-limited. `?default=false` makes a missing cover fail, so the card shows the excerpt
- * instead. --no-covers skips the lookups.
+ * instead. Failing all that, with GOOGLE_BOOKS_KEY set (in the environment or the repository's
+ * .env), Google Books has a last try, by ISBN and then title and author. --no-covers skips the
+ * lookups.
  *
  * No dependencies: Node 20+ (for fetch).
  */
 import { createHash } from 'node:crypto';
 import { mkdir, readdir, readFile, rename, rmdir, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 // ---- Arguments ----
 
@@ -54,6 +57,13 @@ const flag = (name) => {
 const limit = Number(flag('--limit') ?? Infinity);
 const covers = !flag('--no-covers');
 const [csvPath, outDir] = args;
+// GOOGLE_BOOKS_KEY can be in the repository's .env (gitignored) rather than the environment.
+try {
+	process.loadEnvFile(join(dirname(fileURLToPath(import.meta.url)), '..', '.env'));
+} catch {
+	// No .env: the environment alone.
+}
+const googleKey = process.env.GOOGLE_BOOKS_KEY;
 if (!csvPath || !outDir) {
 	console.error('Usage: node tools/storygraph.mjs <StoryGraphExport.csv> <out-dir> [--limit N] [--no-covers]');
 	process.exit(2);
@@ -253,6 +263,69 @@ async function searchCover(title, authors) {
 	return id;
 }
 
+/** When the last Google Books request started: paced like Open Library's. */
+let lastGoogle = 0;
+/** Google Books requests made this run, for the progress lines. */
+let googleLookups = 0;
+
+/** Google Books volumes for a query (`isbn:…`, `intitle:… inauthor:…`); throws on failures. */
+async function googleVolumes(q) {
+	await new Promise((r) => setTimeout(r, Math.max(0, lastGoogle + 1000 - Date.now())));
+	lastGoogle = Date.now();
+	googleLookups++;
+	const params = new URLSearchParams({
+		q,
+		maxResults: '10',
+		fields: 'items(volumeInfo(title,subtitle,authors,imageLinks))',
+		key: googleKey
+	});
+	const res = await fetch(`https://www.googleapis.com/books/v1/volumes?${params}`, {
+		signal: AbortSignal.timeout(20000)
+	});
+	// Never the URL in messages: it has the key.
+	if (!res.ok) throw new Error(`Google Books: ${res.status} ${res.statusText}`);
+	return (await res.json()).items ?? [];
+}
+
+/** A volume's cover, as Google gives it (its thumbnail, over https, without the page-curl effect). */
+const googleImage = (v) =>
+	v.volumeInfo?.imageLinks?.thumbnail?.replace(/^http:/, 'https:').replace(/&edge=curl/, '') ?? null;
+
+/**
+ * A cover from Google Books, the last resort when Open Library has none (its images are smaller):
+ * by ISBN, then by title and author, matched as for Open Library's search. Only with
+ * GOOGLE_BOOKS_KEY set: without a key, requests share one daily quota that is often used up.
+ * Cached under "google:<isbn>" (or "google:<title>|<author>") as the image's URL, or 0.
+ */
+async function googleCover(isbn, title, authors) {
+	if (!googleKey || !title) return null;
+	const author = authors[0] ?? '';
+	const key = isbn ? `google:${isbn}` : `google:${loose(title, true)}|${loose(author)}`;
+	const cached = coverCache[key];
+	if (typeof cached === 'string' || cached === 0) return cached || null;
+	const want = loose(title, true);
+	const surnames = authors.map((a) => loose(a).split(' ').at(-1)).filter(Boolean);
+	const fits = (v) =>
+		!!googleImage(v) &&
+		(v.volumeInfo.title ?? '').split(':').some((part) => loose(part, true) === want) &&
+		(v.volumeInfo.authors ?? []).some((n) => surnames.includes(loose(n).split(' ').at(-1)));
+	let url = null;
+	try {
+		// An ISBN names the book: its volume needs no matching.
+		if (isbn) url = (await googleVolumes(`isbn:${isbn}`)).map(googleImage).find(Boolean) ?? null;
+		if (!url && author) {
+			const t = title.split(':')[0].trim().replace(/^(the|an?)\s+/i, '');
+			const found = (await googleVolumes(`intitle:"${t}" inauthor:${author.split(/\s+/).at(-1)}`)).find(fits);
+			url = found ? googleImage(found) : null;
+		}
+	} catch (e) {
+		console.warn(`  Google cover lookup for “${title}” failed (${e.message}); will try again next run`);
+		return null;
+	}
+	coverCache[key] = url ?? 0;
+	return url;
+}
+
 // ---- One book ----
 
 const FIELDS = [
@@ -313,8 +386,12 @@ async function bookFile(row) {
 	}
 	if (covers) {
 		// By ISBN first; then, with no ISBN or no cover for it, by title and author.
+		// Then Google Books, if Open Library has none.
 		const id = (isIsbn && (await coverId(isbn))) || (await searchCover(row.Title, list(row.Authors)));
-		if (id) fm.push(['cover', `https://covers.openlibrary.org/b/id/${id}-M.jpg?default=false`]);
+		const url = id
+			? `https://covers.openlibrary.org/b/id/${id}-M.jpg?default=false`
+			: await googleCover(isIsbn ? isbn : null, row.Title, list(row.Authors));
+		if (url) fm.push(['cover', url]);
 	}
 	fm.push(['source', 'StoryGraph export']);
 
@@ -411,14 +488,17 @@ const rows = parseCsv(await readFile(csvPath, 'utf8')).slice(0, limit);
 const books = [];
 // Cover lookups are paced, so this can take a while: say how far along it is, every 20 books
 // (but not more than every few seconds, so books with cached covers don't flood the output).
-console.log(`Preparing ${rows.length} books${covers ? ' (looking up covers on Open Library as needed)' : ''}…`);
+console.log(
+	`Preparing ${rows.length} books${covers ? ` (looking up covers on Open Library${googleKey ? ' and Google Books' : ''} as needed)` : ''}…`
+);
 let lastReport = Date.now();
 for (const row of rows) {
 	books.push(await bookFile(row));
 	const n = books.length;
 	if ((n % 20 === 0 && Date.now() - lastReport > 5000) || n === rows.length) {
 		lastReport = Date.now();
-		console.log(`  ${n}/${rows.length} books${covers ? `, ${lookups} Open Library lookups` : ''}`);
+		const google = googleKey ? `, ${googleLookups} Google Books` : '';
+		console.log(`  ${n}/${rows.length} books${covers ? `, ${lookups} Open Library lookups${google}` : ''}`);
 	}
 }
 
