@@ -33,9 +33,10 @@
  *
  * Covers come from Open Library: the book's record (looked up once per ISBN, at most one a second,
  * cached in <out-dir>/.covers.json) names its cover ID, or failing that its work's record (the
- * book in all its editions) names some edition's, and the cover is linked by ID, which unlike
- * lookups by ISBN isn't rate-limited. `?default=false` makes a missing cover fail, so the card
- * shows the excerpt instead. --no-covers skips the lookups.
+ * book in all its editions) names some edition's; failing both, or with no ISBN, a search by
+ * title and author finds one. The cover is linked by ID, which unlike lookups by ISBN isn't
+ * rate-limited. `?default=false` makes a missing cover fail, so the card shows the excerpt
+ * instead. --no-covers skips the lookups.
  *
  * No dependencies: Node 20+ (for fetch).
  */
@@ -141,17 +142,29 @@ let lastLookup = 0;
 let lookups = 0;
 
 /** An Open Library record (`/isbn/…`, `/works/…`), null if there's none; throws on other failures. */
-async function openLibrary(path) {
+async function openLibrary(path, query) {
 	await new Promise((r) => setTimeout(r, Math.max(0, lastLookup + 1000 - Date.now())));
 	lastLookup = Date.now();
 	lookups++;
-	const res = await fetch(`https://openlibrary.org${path}.json`, {
+	const res = await fetch(`https://openlibrary.org${path}.json${query ? `?${query}` : ''}`, {
 		headers: { 'user-agent': 'library-spaces storygraph import' },
 		signal: AbortSignal.timeout(20000)
 	});
 	if (res.ok) return res.json();
 	if (res.status === 404) return null;
 	throw new Error(`${res.status} ${res.statusText}`);
+}
+
+/** Whether Open Library has the image for a cover ID (covers.openlibrary.org isn't rate-limited). */
+async function coverThere(id) {
+	const res = await fetch(`https://covers.openlibrary.org/b/id/${id}-M.jpg?default=false`, {
+		method: 'HEAD',
+		headers: { 'user-agent': 'library-spaces storygraph import' },
+		signal: AbortSignal.timeout(20000)
+	});
+	if (res.ok) return true;
+	if (res.status === 404) return false;
+	throw new Error(`cover ${id}: ${res.status} ${res.statusText}`);
 }
 
 const firstCover = (record) => (record?.covers ?? []).find((c) => c > 0) ?? null;
@@ -172,14 +185,8 @@ async function coverId(isbn) {
 		if (!id && work) {
 			const fromWork = firstCover(await openLibrary(work));
 			if (fromWork) {
-				const res = await fetch(`https://covers.openlibrary.org/b/id/${fromWork}-M.jpg?default=false`, {
-					method: 'HEAD',
-					headers: { 'user-agent': 'library-spaces storygraph import' },
-					signal: AbortSignal.timeout(20000)
-				});
-				if (res.ok) id = fromWork;
-				else if (res.status === 404) console.warn(`  no cover for ${isbn}: ${work}'s first cover (${fromWork}) isn't there`);
-				else throw new Error(`cover ${fromWork}: ${res.status} ${res.statusText}`);
+				if (await coverThere(fromWork)) id = fromWork;
+				else console.warn(`  no cover for ${isbn}: ${work}'s first cover (${fromWork}) isn't there`);
 			}
 		}
 	} catch (e) {
@@ -187,6 +194,62 @@ async function coverId(isbn) {
 		return null; // not cached: a transient failure
 	}
 	coverCache[isbn] = id ?? 0;
+	return id;
+}
+
+/**
+ * Text compared loosely: no accents (ø and the like too, which have none to drop), case,
+ * punctuation or leading article. `title` also drops a subtitle.
+ */
+function loose(text, title = false) {
+	let t = text.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+	t = t.replace(/[øœæßłđ]/g, (c) => ({ ø: 'o', œ: 'oe', æ: 'ae', ß: 'ss', ł: 'l', đ: 'd' })[c]);
+	if (title) t = t.split(':')[0].replace(/^\s*(the|an?)\s+/, '');
+	return t.replace(/&/g, ' and ').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+}
+
+/**
+ * A cover found by searching Open Library for the title and first author, for a book with no
+ * ISBN or none with a cover. Only a result with the same title (loosely, or as one part of its
+ * title) and one of the book's authors (by surname) counts: the search also returns other books
+ * by the author, and other authors' books with the title. Cached like ISBN lookups, under
+ * "search:<title>|<author>".
+ */
+async function searchCover(title, authors) {
+	const author = authors[0];
+	if (!title || !author) return null;
+	const key = `search:${loose(title, true)}|${loose(author)}`;
+	const cached = coverCache[key];
+	if (typeof cached === 'number') return cached || null;
+	const want = loose(title, true);
+	const surnames = authors.map((a) => loose(a).split(' ').at(-1)).filter(Boolean);
+	let id = null;
+	try {
+		const q = new URLSearchParams({
+			// Without a leading article, which the match ignores anyway: with one, the search
+			// returns only titles with that word ("A Brave New World" missed Brave New World).
+			title: title.split(':')[0].trim().replace(/^(the|an?)\s+/i, ''),
+			// The surname alone: the search wants the name as Open Library has it ("P. J. Tracy",
+			// not "P.J. Tracy"), and the match below checks the author anyway.
+			author: author.split(/\s+/).at(-1),
+			limit: '10',
+			fields: 'key,title,author_name,cover_i'
+		});
+		const found = await openLibrary(`/search`, q);
+		const doc = (found?.docs ?? []).find(
+			(d) =>
+				d.cover_i > 0 &&
+				// Any part of its title: Open Library can put the series first ("The Lost Fleet:
+				// Beyond the Frontier: Dreadnaught").
+				(d.title ?? '').split(':').some((part) => loose(part, true) === want) &&
+				(d.author_name ?? []).some((n) => surnames.includes(loose(n).split(' ').at(-1)))
+		);
+		if (doc && (await coverThere(doc.cover_i))) id = doc.cover_i;
+	} catch (e) {
+		console.warn(`  cover search for “${title}” failed (${e.message}); will try again next run`);
+		return null;
+	}
+	coverCache[key] = id ?? 0;
 	return id;
 }
 
@@ -247,7 +310,10 @@ async function bookFile(row) {
 		// StoryGraph has no stable book URLs in its export; a search by ISBN finds the book.
 		fm.push(['storygraph', `https://app.thestorygraph.com/browse?search_term=${isbn}`]);
 		fm.push(['openlibrary', `https://openlibrary.org/isbn/${isbn}`]);
-		const id = covers ? await coverId(isbn) : null;
+	}
+	if (covers) {
+		// By ISBN first; then, with no ISBN or no cover for it, by title and author.
+		const id = (isIsbn && (await coverId(isbn))) || (await searchCover(row.Title, list(row.Authors)));
 		if (id) fm.push(['cover', `https://covers.openlibrary.org/b/id/${id}-M.jpg?default=false`]);
 	}
 	fm.push(['source', 'StoryGraph export']);
@@ -266,6 +332,7 @@ async function bookFile(row) {
 		folder: folderFor(row),
 		name: `${slug(row.Title)}${isbn ? `-${isbn}` : ''}.md`,
 		text: lines.join('\n'),
+		hasCover: fm.some(([k]) => k === 'cover'),
 		// For matching an edition change (see the run).
 		title: row.Title,
 		authors: list(row.Authors),
@@ -464,7 +531,8 @@ await writeFile(writtenPath, JSON.stringify(written, null, '\t') + '\n');
 if (covers) await writeFile(coverCachePath, JSON.stringify(coverCache, null, '\t') + '\n');
 const gone = files.filter((f) => !claimed.has(f));
 console.log(
-	`${rows.length} books: ${counts.new} new, ${counts.edition} new editions, ${counts.moved} moved, ${counts.updated} updated, ${counts.unchanged} unchanged, ${counts.edited} edited by hand`
+	`${rows.length} books: ${counts.new} new, ${counts.edition} new editions, ${counts.moved} moved, ${counts.updated} updated, ${counts.unchanged} unchanged, ${counts.edited} edited by hand` +
+		(covers ? `; ${books.filter((b) => !b.hasCover).length} without a cover` : '')
 );
 for (const u of unsure) console.log(`unsure  ${u} (written as a new book; delete whichever you don't want)`);
 if (gone.length) {

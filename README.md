@@ -210,7 +210,8 @@ no dependencies beyond Node.
   Library, …), tagged `storygraph` and `book` besides its own tags, with an Open Library cover
   linked by cover ID (looked up once per ISBN, at most one a second, and cached in
   `<out-dir>/.covers.json`; an edition with no cover of its own gets its work's first cover, from
-  some other edition). Books go in folders by status and month:
+  some other edition, and a book with no ISBN, or no cover either way, gets one by searching for
+  its title and author, if a result has the same title and author). Books go in folders by status and month:
   `read/<year>/<month>` by the most recent reading, `to-read/<year>/<month>` by date added, and so
   on. Run it again after a new export: books are matched by ISBN, moved if their folder changed
   (the library follows them, so they keep their places on spaces), rewritten only if they changed,
