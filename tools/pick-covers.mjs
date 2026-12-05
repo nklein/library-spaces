@@ -7,8 +7,8 @@
  *
  * Goes through the books in <storygraph-dir> whose files have no `cover`, most recently changed
  * first (so stopping early still covers the newest). For each: its title and authors, then
- * "Search for a cover? [Y/n/q]". Yes opens a Google Images search in the browser and asks for
- * the image's URL; the image is downloaded into <cover-art-dir>, named like the book's file, and
+ * "Search for a cover? [Y/n/q]". Yes opens a Google Images search in the browser and asks for the
+ * image's URL. The image is downloaded into <cover-art-dir>, named like the book's file, and
  * listed in <storygraph-dir>/.covers-manual.json, which the StoryGraph importer
  * (tools/storygraph.mjs) writes into the book's file on its next run.
  *
@@ -174,10 +174,16 @@ async function fetchImage(input) {
 
 // ---- Going through them ----
 
+/**
+ * A Google Images search for the book's cover, by its first three authors: StoryGraph's first is
+ * sometimes whoever wrote the introduction, which alone finds other books, and anthologies list
+ * dozens. "goodreads" puts its covers first: they're good quality and a good size. No size
+ * filter: it can hide the smaller ones.
+ */
 const googleImages = (b) =>
-	// tbs=isz:m: medium-sized images only, which suit a card. "goodreads" puts its covers first:
-	// they're good quality and usually a good size.
-	`https://www.google.com/search?tbm=isch&tbs=isz:m&q=${encodeURIComponent(`${b.title.split(':')[0]} ${b.authors[0] ?? ''} book cover goodreads`)}`;
+	`https://www.google.com/search?tbm=isch&q=${encodeURIComponent(`${b.title.split(':')[0]} ${b.authors.slice(0, 3).join(' ')} book cover goodreads`)}`;
+const search = (b) =>
+	!noOpen && execFile('open', ['-a', browser, googleImages(b)], (e) => e && console.warn(`  Couldn't open ${browser}: ${e.message}`));
 
 // Lines are read as they come and queued, so answers typed (or piped) ahead aren't lost.
 const rl = createInterface({ input: process.stdin, output: process.stdout });
@@ -213,7 +219,7 @@ for (const [i, b] of todo.entries()) {
 		console.log();
 		continue;
 	}
-	if (!noOpen) execFile('open', ['-a', browser, googleImages(b)], (e) => e && console.warn(`  Couldn't open ${browser}: ${e.message}`));
+	search(b);
 	while (true) {
 		const url = (await ask('Image URL: ')).trim();
 		if (!url) break;

@@ -226,8 +226,7 @@ function loose(text, title = false) {
  * by the author, and other authors' books with the title. Cached like ISBN lookups, under
  * "search:<title>|<author>".
  */
-async function searchCover(title, authors) {
-	const author = authors[0];
+async function searchCover(title, authors, author = authors[0]) {
 	if (!title || !author) return null;
 	const key = `search:${loose(title, true)}|${loose(author)}`;
 	const cached = coverCache[key];
@@ -257,11 +256,27 @@ async function searchCover(title, authors) {
 		);
 		if (doc && (await coverThere(doc.cover_i))) id = doc.cover_i;
 	} catch (e) {
-		console.warn(`  cover search for “${title}” failed (${e.message}); will try again next run`);
+		console.warn(`  cover search for “${title}” by ${author} failed (${e.message}); will try again next run`);
 		return null;
 	}
 	coverCache[key] = id ?? 0;
 	return id;
+}
+
+/**
+ * The authors to search by, in StoryGraph's order: its first is sometimes whoever wrote the
+ * introduction (Programming Pearls lists Patrick Chan before Jon Bentley), so a search that
+ * finds nothing tries the next. At most three: anthologies list dozens.
+ */
+const searchAuthors = (authors) => [...new Map(authors.map((a) => [loose(a), a])).values()].filter(Boolean).slice(0, 3);
+
+/** searchCover by each of the book's first few authors, until one finds a cover. */
+async function searchCovers(title, authors) {
+	for (const author of searchAuthors(authors)) {
+		const id = await searchCover(title, authors, author);
+		if (id) return id;
+	}
+	return null;
 }
 
 /** When the last Google Books request started: paced like Open Library's. */
@@ -300,31 +315,50 @@ const googleImage = (v) =>
  */
 async function googleCover(isbn, title, authors) {
 	if (!googleKey || !title) return null;
-	const author = authors[0] ?? '';
-	const key = isbn ? `google:${isbn}` : `google:${loose(title, true)}|${loose(author)}`;
-	const cached = coverCache[key];
-	if (typeof cached === 'string' || cached === 0) return cached || null;
+	const [first, ...others] = searchAuthors(authors);
+	const key = isbn ? `google:${isbn}` : `google:${loose(title, true)}|${loose(first ?? '')}`;
+	let url = coverCache[key];
+	if (typeof url !== 'string' && url !== 0) {
+		try {
+			// An ISBN names the book: its volume needs no matching.
+			url = isbn ? ((await googleVolumes(`isbn:${isbn}`)).map(googleImage).find(Boolean) ?? null) : null;
+			if (!url && first) url = await googleTitleSearch(title, authors, first);
+		} catch (e) {
+			console.warn(`  Google cover lookup for “${title}” failed (${e.message}); will try again next run`);
+			return null;
+		}
+		coverCache[key] = url ?? 0;
+	}
+	if (url) return url;
+	// Then by the next authors, each cached on its own.
+	for (const author of others) {
+		const k = `google:${loose(title, true)}|${loose(author)}`;
+		let found = coverCache[k];
+		if (typeof found !== 'string' && found !== 0) {
+			try {
+				found = await googleTitleSearch(title, authors, author);
+			} catch (e) {
+				console.warn(`  Google cover lookup for “${title}” by ${author} failed (${e.message}); will try again next run`);
+				return null;
+			}
+			coverCache[k] = found ?? 0;
+		}
+		if (found) return found;
+	}
+	return null;
+}
+
+/** Google Books' cover for a title by `author`, if a result has the title and one of the authors. */
+async function googleTitleSearch(title, authors, author) {
 	const want = loose(title, true);
 	const surnames = authors.map((a) => loose(a).split(' ').at(-1)).filter(Boolean);
 	const fits = (v) =>
 		!!googleImage(v) &&
 		(v.volumeInfo.title ?? '').split(':').some((part) => loose(part, true) === want) &&
 		(v.volumeInfo.authors ?? []).some((n) => surnames.includes(loose(n).split(' ').at(-1)));
-	let url = null;
-	try {
-		// An ISBN names the book: its volume needs no matching.
-		if (isbn) url = (await googleVolumes(`isbn:${isbn}`)).map(googleImage).find(Boolean) ?? null;
-		if (!url && author) {
-			const t = title.split(':')[0].trim().replace(/^(the|an?)\s+/i, '');
-			const found = (await googleVolumes(`intitle:"${t}" inauthor:${author.split(/\s+/).at(-1)}`)).find(fits);
-			url = found ? googleImage(found) : null;
-		}
-	} catch (e) {
-		console.warn(`  Google cover lookup for “${title}” failed (${e.message}); will try again next run`);
-		return null;
-	}
-	coverCache[key] = url ?? 0;
-	return url;
+	const t = title.split(':')[0].trim().replace(/^(the|an?)\s+/i, '');
+	const found = (await googleVolumes(`intitle:"${t}" inauthor:${author.split(/\s+/).at(-1)}`)).find(fits);
+	return found ? googleImage(found) : null;
 }
 
 /**
@@ -406,7 +440,7 @@ async function bookFile(row) {
 	else if (covers) {
 		// By ISBN first; then, with no ISBN or no cover for it, by title and author.
 		// Then Google Books, if Open Library has none.
-		const id = (isIsbn && (await coverId(isbn))) || (await searchCover(row.Title, list(row.Authors)));
+		const id = (isIsbn && (await coverId(isbn))) || (await searchCovers(row.Title, list(row.Authors)));
 		const url = id
 			? `https://covers.openlibrary.org/b/id/${id}-M.jpg?default=false`
 			: await googleCover(isIsbn ? isbn : null, row.Title, list(row.Authors));
