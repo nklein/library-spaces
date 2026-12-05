@@ -33,10 +33,12 @@
 	let tags = $state<string[]>([]);
 
 	const below = $derived(items.filter((i) => i.kind !== 'folder' && inside(folderOf(i), dir)));
+	const matching = $derived(below.filter((i) => hasAllTags(i.tags, tags)));
 	// By title, A–Z, like the rest of the library (browse sorts its own).
 	const shown = $derived(
 		tags.length
-			? { folders: [] as Folder[], items: byTitle(below.filter((i) => hasAllTags(i.tags, tags))) }
+			? // Everything below that matches, after the subfolders with matches (counting only those).
+				{ folders: browse(matching, dir).folders, items: byTitle(matching) }
 			: flat
 				? { folders: [] as Folder[], items: byTitle(below) }
 				: browse(items, dir, dirs)

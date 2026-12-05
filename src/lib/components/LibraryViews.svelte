@@ -331,7 +331,8 @@
 	.filters a { color: var(--muted); text-decoration: none; }
 	.filters a.active { color: var(--text); font-weight: 600; }
 
-	.tag-filter { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; font-size: 0.85rem; }
+	/* On a line of its own from the start: it grows as tags are chosen, and would jump down. */
+	.tag-filter { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; font-size: 0.85rem; }
 	.tag-filter .tag {
 		padding: 0.1rem 0.55rem; border-radius: 999px; text-decoration: none; color: var(--text);
 		background: color-mix(in srgb, var(--accent) 14%, transparent);

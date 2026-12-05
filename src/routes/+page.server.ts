@@ -1,4 +1,4 @@
-import { browse, byTitle, folderOf, inside, type Folder } from '#lib/browse.ts';
+import { browse, byTitle, folderOf, inside } from '#lib/browse.ts';
 import { countKinds, listShownItems } from '#lib/server/db.ts';
 import {
 	defaultSpace,
@@ -76,8 +76,10 @@ export const load: PageServerLoad = async ({ url }) => {
 	if (tags.length) {
 		// Filtering by tag looks below the folder too, as without Folders: matches are usually
 		// spread over subfolders. The breadcrumbs widen it.
+		// Subfolders with matches lead on down, counting only those.
 		const items = below.filter((i) => hasAllTags(i.tags, tags));
-		return { view, kind, dir, flat, tags, tagOptions: tagOptions(items, tags), folders: [] as Folder[], items, counts, strayLinks };
+		const { folders } = browse(items, dir);
+		return { view, kind, dir, flat, tags, tagOptions: tagOptions(items, tags), folders, items, counts, strayLinks };
 	}
 	const options = tagOptions(below, []);
 	// Folders on disk show even when empty, but not when showing one type: only folders with it.

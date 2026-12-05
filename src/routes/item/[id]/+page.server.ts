@@ -13,14 +13,15 @@ import type { FileStatus } from '#lib/types.ts';
 import type { Actions, PageServerLoad } from './$types';
 
 /**
- * The Library view and Folders setting of a Library page's query string, for the breadcrumbs to
- * go back the same way: the Grid, List or By type (the Grid instead of Spaces), and whether
- * Folders was off.
+ * The Library view, Folders setting and tag filter of a Library page's query string, for the
+ * breadcrumbs to go back the same way: the Grid, List or By type (the Grid instead of Spaces),
+ * whether Folders was off, and the tags it was filtered by.
  */
-function libraryMode(query: string | null | undefined): { view: string; flat: boolean } {
+function libraryMode(query: string | null | undefined): { view: string; flat: boolean; tags: string[] } {
 	const p = new URLSearchParams(query ?? '');
 	const view = p.get('view') ?? '';
-	return { view: ['grid', 'list', 'kinds'].includes(view) ? view : 'grid', flat: p.get('flat') === '1' };
+	if (!['grid', 'list', 'kinds'].includes(view)) return { view: 'grid', flat: false, tags: [] };
+	return { view, flat: p.get('flat') === '1', tags: cleanTags(p.getAll('tag')) };
 }
 
 /**

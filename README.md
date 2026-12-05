@@ -134,7 +134,7 @@ in Docker, hosted models, getting files in and out, backups, and keeping it priv
   images are indexed as images like any others unless a rule excludes them (e.g.
   `exclude regex ^books/images/`); they're served either way.
 - **Item** (`/item/:id/`): folder breadcrumbs (back to the Library view it was opened from, Grid,
-  List or By type, Folders on or off; opened from elsewhere, the last one viewed) and per-type rendering of the file as it is now. Code via Shiki, LaTeX display
+  List or By type, Folders on or off, and its tag filter; opened from elsewhere, the last one viewed) and per-type rendering of the file as it is now. Code via Shiki, LaTeX display
   math via KaTeX (plus highlighted source), Markdown via marked, images inline. A link shows its
   page in a sandboxed frame, with the indexed text below, unless the site refuses to be framed
   (X-Frame-Options or frame-ancestors; the page then links to it instead); Re-index fetches it
@@ -156,7 +156,8 @@ in Docker, hosted models, getting files in and out, backups, and keeping it priv
   them small). A Markdown file's front matter `tags` count too; they're outlined and can only be
   changed in the file. Clicking a tag opens the Grid of the item's folder showing what has it,
   there and below (the breadcrumbs widen it). Grid, List and By type filter by tags ("Filter by
-  tag…", then "And tag…" to narrow), and so does the 📁 panel on a space, where
+  tag…", then "And tag…" to narrow), listing the subfolders that have matches (counting only
+  those) and then every match at and below the folder; so does the 📁 panel on a space, where
   ⌘A adds everything it shows (say, everything with the chosen tags) to the space. The filter is
   part of the page's address, so bookmarks and the Library link keep it.
 - **Spaces on the item page**: the spaces an item is on are listed under its tags, the same way,

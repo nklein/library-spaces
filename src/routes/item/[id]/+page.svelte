@@ -145,21 +145,26 @@
 	let cameFromApp = $state(false);
 	/**
 	 * The Library view the breadcrumbs go back to: the one this tab came from (Grid, List or By
-	 * type, Folders on or off), or else the last one viewed in any tab.
+	 * type, Folders on or off, filtered by tags or not), or else the last one viewed in any tab.
 	 */
-	let cameFromLibrary = $state<{ view: string; flat: boolean } | null>(null);
+	let cameFromLibrary = $state<{ view: string; flat: boolean; tags: string[] } | null>(null);
 	const library = $derived(cameFromLibrary ?? data.library);
 	afterNavigate(({ from }) => {
 		if (from) cameFromApp = true;
 		const view = from?.url.pathname === '/' ? from.url.searchParams.get('view') : null;
 		if (view === 'grid' || view === 'list' || view === 'kinds')
-			cameFromLibrary = { view, flat: from!.url.searchParams.get('flat') === '1' };
+			cameFromLibrary = {
+				view,
+				flat: from!.url.searchParams.get('flat') === '1',
+				tags: from!.url.searchParams.getAll('tag')
+			};
 	});
 	/** A breadcrumb: the Library at `dir`, in the view it was left in. */
 	function libraryHref(dir: string) {
 		const p = new URLSearchParams({ view: library.view });
 		if (dir) p.set('dir', dir);
 		if (library.flat) p.set('flat', '1');
+		for (const t of library.tags) p.append('tag', t);
 		return `/?${p}`;
 	}
 
