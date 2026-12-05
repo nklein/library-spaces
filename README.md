@@ -122,8 +122,9 @@ in Docker, hosted models, getting files in and out, backups, and keeping it priv
   counted, but stay indexed and on their spaces, and come back when the files do.
 - **Front matter**: a Markdown file may start with a YAML block between `---` lines. Simple YAML
   only (`key: value`, quoted values, `[a, b]` and `- item` lists). `title` names the item instead
-  of its file name; `cover` is an image, relative to the file and inside its folder, shown on the
-  item's card (as a thumbnail) instead of its excerpt; it may also be an http(s) URL, e.g. an Open
+  of its file name; `cover` is an image, relative to the file and inside its folder, or starting
+  with `/` for one from the top of its tree (`/books/cover-art/a.jpg` is
+  `data/managed/books/cover-art/a.jpg`, for a file in `data/managed/`), shown on the item's card (as a thumbnail) instead of its excerpt; it may also be an http(s) URL, e.g. an Open
   Library cover (`https://covers.openlibrary.org/b/id/<cover id>-M.jpg?default=false`: lookups by
   cover ID aren't rate-limited, by ISBN they are, and `default=false` makes a missing cover fail so
   the card shows the excerpt instead). Without a cover, the card's excerpt starts
@@ -213,7 +214,12 @@ no dependencies beyond Node.
   some other edition, and a book with no ISBN, or no cover either way, gets one by searching for
   its title and author, if a result has the same title and author). With `GOOGLE_BOOKS_KEY` set
   (in the environment or in `.env`), Google Books is tried last, by ISBN and then by title and
-  author; its covers are smaller. The run ends by saying how many books still have no cover. Books go in folders by status and month:
+  author; its covers are smaller. The run ends by saying how many books still have no cover.
+  Covers chosen by hand go in `<out-dir>/.covers-manual.json`, by ISBN or by `"title|author"`
+  (the first author), e.g. `{"2043...A Merman I Should Turn to Be|Nisi Shawl":
+  "/books/cover-art/2043-nisi-shawl-cover.jpeg"}`: the run writes them into the books' files
+  instead of looking anything up, so the files aren't edited by hand and still get StoryGraph's
+  changes. A path from the top of the tree (starting with `/`) keeps working when a book moves. Books go in folders by status and month:
   `read/<year>/<month>` by the most recent reading, `to-read/<year>/<month>` by date added, and so
   on. Run it again after a new export: books are matched by ISBN, moved if their folder changed
   (the library follows them, so they keep their places on spaces), rewritten only if they changed,

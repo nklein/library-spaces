@@ -38,7 +38,7 @@
  * rate-limited. `?default=false` makes a missing cover fail, so the card shows the excerpt
  * instead. Failing all that, with GOOGLE_BOOKS_KEY set (in the environment or the repository's
  * .env), Google Books has a last try, by ISBN and then title and author. --no-covers skips the
- * lookups.
+ * lookups. Covers chosen by hand go in <out-dir>/.covers-manual.json (see manualCover).
  *
  * No dependencies: Node 20+ (for fetch).
  */
@@ -326,6 +326,22 @@ async function googleCover(isbn, title, authors) {
 	return url;
 }
 
+/**
+ * Covers chosen by hand, in <out-dir>/.covers-manual.json: by ISBN (or StoryGraph's UID), or by
+ * "title|author" (the first author; compared loosely, like the search), each to a `cover` as the
+ * book's file should have it: a URL, or a path from the top of the tree ("/books/cover-art/a.jpg",
+ * which still works when the book's file moves). It's used instead of any lookup and written into
+ * the file like any other field, so the file isn't edited by hand and still gets StoryGraph's
+ * changes.
+ */
+const manualPath = join(outDir, '.covers-manual.json');
+let manual = new Map();
+function manualCover(isbn, title, authors) {
+	return (
+		(isbn && manual.get(isbn)) || manual.get(`${loose(title ?? '', true)}|${loose(authors[0] ?? '')}`) || null
+	);
+}
+
 // ---- One book ----
 
 const FIELDS = [
@@ -384,7 +400,9 @@ async function bookFile(row) {
 		fm.push(['storygraph', `https://app.thestorygraph.com/browse?search_term=${isbn}`]);
 		fm.push(['openlibrary', `https://openlibrary.org/isbn/${isbn}`]);
 	}
-	if (covers) {
+	const chosen = manualCover(isbn, row.Title, list(row.Authors));
+	if (chosen) fm.push(['cover', chosen]);
+	else if (covers) {
 		// By ISBN first; then, with no ISBN or no cover for it, by title and author.
 		// Then Google Books, if Open Library has none.
 		const id = (isIsbn && (await coverId(isbn))) || (await searchCover(row.Title, list(row.Authors)));
@@ -422,6 +440,22 @@ async function bookFile(row) {
 
 await mkdir(outDir, { recursive: true });
 coverCache = JSON.parse(await readFile(coverCachePath, 'utf8').catch(() => '{}'));
+{
+	const text = await readFile(manualPath, 'utf8').catch(() => '{}');
+	let entries;
+	try {
+		entries = Object.entries(JSON.parse(text));
+	} catch (e) {
+		console.error(`${manualPath} isn't valid JSON (${e.message}); fix it and run again.`);
+		process.exit(1);
+	}
+	// "title|author" keys are compared loosely; ISBNs and UIDs as they are.
+	const keyOf = (k) => {
+		const at = k.lastIndexOf('|');
+		return at < 0 ? k.trim() : `${loose(k.slice(0, at), true)}|${loose(k.slice(at + 1))}`;
+	};
+	manual = new Map(entries.filter(([, v]) => typeof v === 'string' && v.trim()).map(([k, v]) => [keyOf(k), v.trim()]));
+}
 
 /** Hashes of the files as the tool last wrote them, by file name (which a move keeps). */
 const writtenPath = join(outDir, '.written.json');

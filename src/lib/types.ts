@@ -57,8 +57,8 @@ export interface Item {
 	file_mtime?: number | null;
 	/**
 	 * An image shown on the item's card instead of its excerpt: the front matter `cover` of a
-	 * Markdown or .link file, a URL or a path relative to the file's folder (served from
-	 * /item/<id>/<cover>).
+	 * Markdown or .link file, a URL, a path relative to the file's folder, or one from the top of
+	 * its tree starting with "/" (served from /item/<id>/<cover>, with `?root` for the last).
 	 */
 	cover?: string | null;
 }

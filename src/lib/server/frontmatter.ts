@@ -82,17 +82,22 @@ export function parseFrontMatter(text: string): FrontMatter | null {
 export const frontText = (v: FrontValue | undefined) => (Array.isArray(v) ? v.join(', ') : (v ?? ''));
 
 /**
- * A `cover`: an http(s) URL (e.g. an Open Library cover), used as it is, or a path that stays
- * within the Markdown file's folder (relative, downward only), tidied. Otherwise null. A path is
+ * A `cover`: an http(s) URL (e.g. an Open Library cover), used as it is, or a path, tidied: one
+ * within the Markdown file's folder (relative, downward only), or, starting with "/", one from
+ * the top of its tree (/books/cover-art/a.jpg is data/managed/books/cover-art/a.jpg for a file in
+ * data/managed), so a shared folder of covers serves files anywhere. Otherwise null. A path is
  * served from /item/<id>/<cover> (see that route, which also refuses symlinks).
  */
 export function coverPath(v: FrontValue | undefined): string | null {
 	const s = frontText(v).trim();
 	if (/^https?:\/\/[^\s]+$/i.test(s)) return s;
-	if (!s || /^([a-z][a-z0-9+.-]*:|\/|\\)/i.test(s)) return null;
-	const parts = s.split('/').filter((p) => p && p !== '.');
+	// A single leading "/" means from the top of the tree; "//host" and other schemes are refused.
+	const fromTop = s.startsWith('/') && !s.startsWith('//');
+	const rest = fromTop ? s.slice(1) : s;
+	if (!rest || /^([a-z][a-z0-9+.-]*:|\/|\\)/i.test(rest)) return null;
+	const parts = rest.split('/').filter((p) => p && p !== '.');
 	if (!parts.length || parts.some((p) => p === '..' || p.includes('\\') || p.includes('\0'))) return null;
-	return parts.join('/');
+	return (fromTop ? '/' : '') + parts.join('/');
 }
 
 /**

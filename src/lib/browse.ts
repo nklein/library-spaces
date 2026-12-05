@@ -92,9 +92,15 @@ export const crumbsFor = (dir: string) =>
 /** Whether an item's cover is a URL elsewhere rather than a file beside the item's. */
 export const coverIsUrl = (cover: string) => /^https?:\/\//i.test(cover);
 
-/** Where to load an item's cover from; `thumb` asks for a small copy of a file beside the item. */
+/**
+ * Where to load an item's cover from; `thumb` asks for a small copy of a file. A cover from the
+ * top of the tree ("/books/cover-art/a.jpg") is asked for with `?root`.
+ */
 export function coverSrc(item: Pick<Item, 'id' | 'cover'>, thumb: boolean): string {
 	const cover = item.cover ?? '';
 	if (coverIsUrl(cover)) return cover;
-	return `/item/${item.id}/${cover.split('/').map(encodeURIComponent).join('/')}${thumb ? '?thumb' : ''}`;
+	const fromTop = cover.startsWith('/');
+	const path = (fromTop ? cover.slice(1) : cover).split('/').map(encodeURIComponent).join('/');
+	const query = [fromTop && 'root', thumb && 'thumb'].filter(Boolean).join('&');
+	return `/item/${item.id}/${path}${query ? `?${query}` : ''}`;
 }
