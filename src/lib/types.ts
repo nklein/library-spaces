@@ -62,8 +62,9 @@ export interface Item {
 	 * its tree starting with "/" (served from /item/<id>/<cover>, with `?root` for the last).
 	 */
 	cover?: string | null;
-	/** For a space's item (a .space file): the space it opens. */
+	/** For a space's item (a .space file): the space it opens, and that space's slug (its address). */
 	space_id?: number | null;
+	space_slug?: string | null;
 }
 
 /** Whether a file-backed item's file still matches what was indexed. */

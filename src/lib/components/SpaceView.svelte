@@ -63,6 +63,8 @@
 	/** Everything about one space that can change while it's open. */
 	interface SpaceState {
 		id: number;
+		/** Its address: `?space=<slug>`. */
+		slug: string;
 		view: View;
 		positions: Positions;
 		arrows: SpaceArrow[];
@@ -90,6 +92,7 @@
 		for (const { space, cards, arrows } of spaces) {
 			store[space.id] = {
 				id: space.id,
+				slug: space.slug,
 				view: { scale: space.scale, cx: space.center_x, cy: space.center_y },
 				positions: Object.fromEntries(cards.map((c) => [c.item_id, { x: c.x, y: c.y, z: c.z }])),
 				arrows: arrows.map((a) => ({ ...a })),
@@ -1133,7 +1136,7 @@
 		clearTimeout(viewTimer);
 		await send({ op: 'view', scale: view.scale, center_x: view.cx, center_y: view.cy });
 		const { id } = await send({ op: 'duplicate' });
-		if (id !== undefined) await goto(`/?space=${id}`);
+		if (id !== undefined) await goto(`/?space=${id}`); // the server answers with its slug's address
 	}
 	const summary = $derived(
 		`${placed.length} card${placed.length === 1 ? '' : 's'} · ${arrowShapes.length} arrow${arrowShapes.length === 1 ? '' : 's'}`
@@ -1236,7 +1239,7 @@
 		drag = null;
 		// Update the address (so a reload comes back here) without reloading the page, and tell the
 		// server, so the Library link and the Spaces view come back to this space.
-		void goto(`/?space=${id}`, { shallow: true, replace: true });
+		void goto(`/?space=${encodeURIComponent(store[id].slug)}`, { shallow: true, replace: true });
 		void send({ op: 'visited' }, id);
 		void refreshSpace(id);
 	}

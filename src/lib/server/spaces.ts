@@ -42,6 +42,19 @@ export function getSpace(id: number): Space | undefined {
 	return row && shown(row) ? fromRow(row) : undefined;
 }
 
+/**
+ * The space an address names: `?space=shortwave-design`, by slug, or (as addresses used to)
+ * `?space=1`, by id.
+ */
+export function findSpace(param: string): Space | undefined {
+	if (/^\d+$/.test(param)) return getSpace(Number(param));
+	const id = db.prepare(`SELECT id FROM spaces WHERE slug = ?`).pluck().get(param) as number | undefined;
+	return id === undefined ? undefined : getSpace(id);
+}
+
+/** A space's address: by its slug. */
+export const spaceUrl = (slug: string) => `/?space=${encodeURIComponent(slug)}`;
+
 /** A new, empty space, its file in `folder` of data/managed. */
 export function createSpace(name: string, folder = ''): Space {
 	return getSpace(createSpaceFile(cleanName(name), folder))!;
@@ -54,7 +67,7 @@ export function defaultSpace(): Space {
 }
 
 /**
- * Remember the Library page last viewed (its query string, e.g. "space=3" or
+ * Remember the Library page last viewed (its query string, e.g. "space=shortwave-design" or
  * "view=grid&dir=shortwave"), so the Library link comes back to it, and the space if it's one.
  */
 export function rememberLibraryPage(query: string, spaceId?: number) {
@@ -69,9 +82,9 @@ export const lastLibraryPage = () => getMeta('last_library');
  * Each space with a label that tells it apart: its name, or, when another space has the same name
  * (ignoring case), its name and number, "Home (#3)". The item page picks spaces by label.
  */
-export function spaceLabels(): { id: number; name: string; label: string }[] {
+export function spaceLabels(): { id: number; slug: string; name: string; label: string }[] {
 	const spaces = listSpaces()
-		.map((s) => ({ id: s.id, name: s.name }))
+		.map((s) => ({ id: s.id, slug: s.slug, name: s.name }))
 		.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) || a.id - b.id);
 	const count = new Map<string, number>();
 	for (const s of spaces) count.set(s.name.toLowerCase(), (count.get(s.name.toLowerCase()) ?? 0) + 1);
@@ -312,7 +325,7 @@ export function applySpaceOp(
 		case 'paste':
 			return { arrow_ids: paste(spaceId, op.cards, op.arrows) };
 		case 'visited':
-			rememberLibraryPage(`space=${spaceId}`, spaceId);
+			rememberLibraryPage(`space=${encodeURIComponent(getSpace(spaceId)?.slug ?? String(spaceId))}`, spaceId);
 			return {};
 		default:
 			throw new Error('Unknown change.');

@@ -184,7 +184,8 @@ in Docker, hosted models, getting files in and out, backups, and keeping it priv
   What the space is for: shown in its details panel.
   ```
 
-  Its cards, arrows and view are kept in the database. `space:` is its slug: the app writes one
+  Its cards, arrows and view are kept in the database. `space:` is its slug, and its address
+  (`/?space=shortwave-design`; the Spaces button and old addresses by number go there). The app writes one
   into a file in `data/managed/` that has none, and when the file is moved and edited (so its
   hash no longer finds it) the slug finds its space again. A copied file doesn't take the
   original's space: it becomes a new, empty one and gets a new slug, and a file changed to

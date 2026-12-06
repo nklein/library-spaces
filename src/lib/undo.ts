@@ -69,8 +69,13 @@ export function placeOf(
 ): string {
 	if (url.pathname === '/') {
 		if (data.view === 'spaces') {
-			// The dial changes the address without loading the page, so the address says which.
-			const id = url.searchParams.get('space') ?? (data.space as { id: number } | undefined)?.id;
+			// The dial changes the address without loading the page, so the address says which, by
+			// its slug (or, in an old address, its number); places are kept by number.
+			const param = url.searchParams.get('space');
+			const spaces = (data.spaces ?? []) as { space: { id: number; slug: string } }[];
+			const id =
+				spaces.find((s) => s.space.slug === param)?.space.id ??
+				(param && /^\d+$/.test(param) ? param : (data.space as { id: number } | undefined)?.id);
 			return `space:${id}`;
 		}
 		return `library:${data.view}:${data.dir ?? ''}`;

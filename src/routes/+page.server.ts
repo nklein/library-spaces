@@ -3,12 +3,13 @@ import { countKinds, listShownItems } from '#lib/server/db.ts';
 import {
 	createSpace,
 	defaultSpace,
-	getSpace,
+	findSpace,
 	lastLibraryPage,
 	listSpaces,
 	rememberLibraryPage,
 	spaceArrows,
-	spaceCards
+	spaceCards,
+	spaceUrl
 } from '#lib/server/spaces.ts';
 import { KINDS, type ItemKind, type SpaceData } from '#lib/types.ts';
 import { error, fail, redirect } from '@sveltejs/kit';
@@ -40,10 +41,13 @@ export const load: PageServerLoad = async ({ url }) => {
 	const counts = countKinds(shown);
 
 	if (view === 'spaces') {
-		const id = url.searchParams.get('space');
-		const space = id ? getSpace(Number(id)) : defaultSpace();
+		const param = url.searchParams.get('space');
+		const space = param ? findSpace(param) : defaultSpace();
 		if (!space) error(404, 'No such space');
-		rememberLibraryPage(`space=${space.id}`, space.id);
+		// The address names the space by its slug: `?view=spaces` (the space last viewed) and old
+		// addresses by number go there.
+		if (param !== space.slug) redirect(303, spaceUrl(space.slug));
+		rememberLibraryPage(`space=${encodeURIComponent(space.slug)}`, space.id);
 		// Every space comes along, so the navigator can blend between them without loading.
 		const spaces: SpaceData[] = await Promise.all(
 			listSpaces().map(async (s) => {
@@ -150,13 +154,13 @@ export const actions: Actions = {
 		const form = await request.formData();
 		const name = String(form.get('spaceName') ?? '').trim();
 		if (!name) return fail(400, { folderError: 'Give the space a name.' });
-		let id: number;
+		let slug: string;
 		try {
-			id = createSpace(name, cleanFolder(String(form.get('dir') ?? ''))).id;
+			slug = createSpace(name, cleanFolder(String(form.get('dir') ?? ''))).slug;
 		} catch (e) {
 			return fail(500, { folderError: message(e) });
 		}
-		redirect(303, `/?space=${id}`);
+		redirect(303, spaceUrl(slug));
 	},
 	/**
 	 * A new (empty) folder inside the one being shown: a directory in data/managed (even inside a

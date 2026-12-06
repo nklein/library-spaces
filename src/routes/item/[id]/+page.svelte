@@ -110,6 +110,7 @@
 	/** The spaces it's on, picked like tags: by label (a name, or a name and number when names repeat). */
 	const labelOf = $derived(new Map(data.spaces.map((s) => [s.id, s.label])));
 	const spaceIdOf = $derived(new Map(data.spaces.map((s) => [s.label.toLowerCase(), s.id])));
+	const spaceSlugOf = $derived(new Map(data.spaces.map((s) => [s.label.toLowerCase(), s.slug])));
 	let onSpaces = $derived(
 		data.onSpaces
 			.map((s) => labelOf.get(s.id) ?? '')
@@ -131,8 +132,8 @@
 		spaceError = await postList('spaces', 'space', next, 'spaces');
 	}
 	const spaceHref = (label: string) => {
-		const id = spaceIdOf.get(label.toLowerCase());
-		return id ? `/?view=spaces&space=${id}` : '/?view=spaces';
+		const slug = spaceSlugOf.get(label.toLowerCase());
+		return slug ? `/?space=${encodeURIComponent(slug)}` : '/?view=spaces';
 	};
 	/** A tag links to the Grid of the item's folder, showing what has it there and below. */
 	function tagHref(tag: string) {
@@ -195,7 +196,7 @@
 		<span class="kind">{item.kind}</span>
 		<h1>{item.title}</h1>
 		{#if item.kind === 'space' && item.space_id}
-			<p><a class="open-space" href="/?space={item.space_id}">Open the space →</a></p>
+			<p><a class="open-space" href="/?space={encodeURIComponent(item.space_slug ?? String(item.space_id))}">Open the space →</a></p>
 		{/if}
 		{#if item.source?.startsWith('http')}
 			<a href={item.source} target="_blank" rel="noopener noreferrer">{item.source}</a>

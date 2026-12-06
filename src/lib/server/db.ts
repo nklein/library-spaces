@@ -208,7 +208,8 @@ export function listItems(kind?: ItemKind): Item[] {
 	// `content` here is only the preview; getItem has the stored text, if any.
 	const sql = `SELECT id, kind, title, source, mime, file_path, tree, folder, cover,
 		coalesce(preview, substr(content, 1, 400)) AS content, created_at,
-		(SELECT s.id FROM spaces s WHERE s.item_id = items.id) AS space_id
+		(SELECT s.id FROM spaces s WHERE s.item_id = items.id) AS space_id,
+		(SELECT s.slug FROM spaces s WHERE s.item_id = items.id) AS space_slug
 		FROM items WHERE removed_at IS NULL ${kind ? 'AND kind = ?' : ''} ORDER BY created_at DESC, id DESC`;
 	const items = (kind ? db.prepare(sql).all(kind) : db.prepare(sql).all()) as Item[];
 	const tags = new Map<number, string[]>();
@@ -267,7 +268,11 @@ export function countKinds(items: Item[]): Record<string, number> {
 
 export function getItem(id: number): Item | undefined {
 	const item = db
-		.prepare(`SELECT *, (SELECT s.id FROM spaces s WHERE s.item_id = items.id) AS space_id FROM items WHERE id = ?`)
+		.prepare(
+			`SELECT *, (SELECT s.id FROM spaces s WHERE s.item_id = items.id) AS space_id,
+			        (SELECT s.slug FROM spaces s WHERE s.item_id = items.id) AS space_slug
+			 FROM items WHERE id = ?`
+		)
 		.get(id) as Item | undefined;
 	if (item) item.tags = itemTags(id).map((t) => t.tag);
 	return item;

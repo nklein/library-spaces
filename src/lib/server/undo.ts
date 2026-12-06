@@ -444,12 +444,14 @@ function undoItemSpaces(r: Extract<UndoRecord, { kind: 'itemSpaces' }>): string 
 		// The spaces the run made go again, if nothing else has been put on them since.
 		const empty = db.prepare(`SELECT NOT EXISTS (SELECT 1 FROM space_cards WHERE space_id = ?)`).pluck();
 		for (const id of r.made) {
-			if (!db.prepare(`SELECT 1 FROM spaces WHERE id = ?`).get(id) || !empty.get(id)) continue;
+			const slug = db.prepare(`SELECT slug FROM spaces WHERE id = ?`).pluck().get(id) as string | null | undefined;
+			if (slug === undefined || !empty.get(id)) continue;
 			gone.push(`“${spaceName(id)}”`);
 			off = off.filter((o) => o !== id); // "removed the new space" says it
 			discardSpace(id); // its file and item too
 			// The Library link shouldn't lead to it.
-			if (getMeta('last_library') === `space=${id}`) setMeta('last_library', '');
+			if ([`space=${id}`, `space=${encodeURIComponent(slug ?? '')}`].includes(getMeta('last_library') ?? ''))
+				setMeta('last_library', '');
 		}
 	})();
 	const parts = [

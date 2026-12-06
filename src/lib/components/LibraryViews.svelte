@@ -61,7 +61,8 @@
 	}
 
 	/** Where an item's card goes: a space's item opens the space; anything else, its page. */
-	const itemHref = (item: Item) => (item.kind === 'space' && item.space_id ? `/?space=${item.space_id}` : `/item/${item.id}/`);
+	const itemHref = (item: Item) =>
+		item.kind === 'space' && item.space_slug ? `/?space=${encodeURIComponent(item.space_slug)}` : `/item/${item.id}/`;
 
 	function openDialog(d: HTMLDialogElement | undefined) {
 		addError = null;
