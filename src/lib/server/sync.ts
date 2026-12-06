@@ -234,7 +234,10 @@ async function syncFile(tree: Tree, rel: string, abs: string, settle = true): Pr
 	if (!explain(rules(), rel).included) return;
 	const st = await stat(abs).catch(() => null);
 	if (!st?.isFile()) return;
-	if (settle && Date.now() - st.mtimeMs < SETTLE_MS) return later(tree, rel, SETTLE_MS);
+	// A file dated in the future (a zip's times taken for the wrong time zone, a camera's clock)
+	// would never settle: it's taken as it is.
+	const age = Date.now() - st.mtimeMs;
+	if (settle && age >= 0 && age < SETTLE_MS) return later(tree, rel, SETTLE_MS);
 	const existing = getItemByPath(tree, rel);
 	// Unchanged since it was indexed. (A removed item whose file is included again, because its
 	// rule was deleted by hand, is re-indexed below: that restores it.)

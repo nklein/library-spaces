@@ -243,6 +243,15 @@ no dependencies beyond Node.
   `<storygraph-dir>`; through npm, `npm run tool:pick-covers -- read/…/a.md …`) are gone through
   instead, covers or not, to replace poor ones. Run the importer afterwards to write the covers in. Both
   folders must be in the same tree, as the cover is a path from its top.
+- `node tools/overleaf.mjs <dest-dir> <download.zip> [--dry-run]` (or `npm run tool:overleaf --
+  <download.zip>`, into `data/managed/overleaf`): unpacks Overleaf's download of several projects
+  (a zip of zips, one per project; a single project's zip works too) into a folder per project,
+  named after it, leaving out LaTeX build leftovers. Run again with a later download, it updates
+  each project in place: changed files copied over, files gone from the project deleted (only
+  those it put there, listed in the folder's `.overleaf-import.json`, so notes added in the app
+  stay), unchanged ones (by content) left alone so they aren't indexed again. Files are dated when
+  they're unpacked: the zip's times are Overleaf's in UTC, read as local time. Projects missing from the
+  download are left as they are.
 
 Key files: `src/lib/server/{sync,folders,rules,ingest,search,render,db,migrate,models,paths}.ts`, settings in `src/env.ts`.
 

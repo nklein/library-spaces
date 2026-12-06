@@ -15,7 +15,8 @@
 		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
 		"check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
 		"tool:storygraph": "node tools/storygraph.mjs data/managed/books/storygraph",
-		"tool:pick-covers": "node tools/pick-covers.mjs data/managed/books/storygraph data/managed/books/cover-art"
+		"tool:pick-covers": "node tools/pick-covers.mjs data/managed/books/storygraph data/managed/books/cover-art",
+		"tool:overleaf": "node tools/overleaf.mjs data/managed/overleaf"
 	},
 	"devDependencies": {
 		"@sveltejs/adapter-node": "^6.0.6",
