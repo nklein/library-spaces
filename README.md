@@ -134,8 +134,8 @@ in Docker, hosted models, getting files in and out, backups, and keeping it priv
   images are indexed as images like any others unless a rule excludes them (e.g.
   `exclude regex ^books/images/`); they're served either way.
 - **Item** (`/item/:id/`): folder breadcrumbs (back to the Library view it was opened from, Grid,
-  List or By type, Folders on or off, and its tag filter; opened from elsewhere, the last one viewed) and per-type rendering of the file as it is now. Code via Shiki, LaTeX display
-  math via KaTeX (plus highlighted source), Markdown via marked, images inline. A link shows its
+  List or By type, Folders on or off, and its tag filter; opened from elsewhere, the last one viewed) and per-type rendering of the file as it is now. Code via Shiki, LaTeX as
+  highlighted source (with a Math tab showing its display math via KaTeX), Markdown via marked, images inline. A link shows its
   page in a sandboxed frame, with the indexed text below, unless the site refuses to be framed
   (X-Frame-Options or frame-ancestors; the page then links to it instead); Re-index fetches it
   again, and keeps the old text if the page can't be fetched. Files beside an

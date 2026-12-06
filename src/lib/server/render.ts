@@ -40,7 +40,10 @@ export function renderLatexMath(src: string): string[] {
 	});
 	// A bare snippet with no delimiters is treated as one formula.
 	if (!blocks.length && !/\\documentclass|\\begin\{document\}/.test(src)) blocks.push(src);
-	return blocks.map((b) => katex.renderToString(b, { displayMode: true, throwOnError: false }));
+	// KaTeX has no \label (nothing here refers to it anyway): it would show as an error.
+	return blocks.map((b) =>
+		katex.renderToString(b.replace(/\\label\{[^{}]*\}/g, ''), { displayMode: true, throwOnError: false })
+	);
 }
 
 export interface Rendered {

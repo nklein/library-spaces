@@ -8,7 +8,8 @@
 
 	let { data, form }: PageProps = $props();
 	const item = $derived(data.item);
-	let tab = $state<'rendered' | 'source'>('rendered');
+	/** A LaTeX file's tab: its source first; Math shows only its display math, which may be little. */
+	let tab = $state<'rendered' | 'source'>('source');
 	let svgTab = $state<'image' | 'source'>('image');
 	/** A PDF's extracted text, page by page: pdftotext ends each page with a form feed. */
 	const pdfPages = $derived(item.kind === 'pdf' ? item.content.replace(/\f$/, '').split('\f') : []);
@@ -365,8 +366,8 @@
 	</details>
 {:else if item.kind === 'latex'}
 	<div class="tabs">
-		<button class:secondary={tab !== 'rendered'} onclick={() => (tab = 'rendered')}>Math</button>
 		<button class:secondary={tab !== 'source'} onclick={() => (tab = 'source')}>Source</button>
+		<button class:secondary={tab !== 'rendered'} onclick={() => (tab = 'rendered')}>Math</button>
 	</div>
 	{#if tab === 'rendered'}
 		{#if data.rendered.math?.length}
