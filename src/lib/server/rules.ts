@@ -41,6 +41,9 @@ export const DEFAULT_RULES = `# What gets indexed from data/managed and data/unm
 # Hidden files and folders: .git/, .env, .DS_Store, .svelte-kit/, ...
 exclude regex (^|/)\\.[^/]+/?$
 
+# LaTeX build leftovers: main.aux, main.log, main.synctex.gz, ...
+exclude regex \\.(aux|log|out|toc|lof|lot|fls|fdb_latexmk|synctex(\\.gz)?|bbl|blg|bcf|run\\.xml|nav|snm|vrb|dvi|xdv)$
+
 # Dependencies
 exclude name node_modules
 
