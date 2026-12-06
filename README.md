@@ -74,14 +74,15 @@ in Docker, hosted models, getting files in and out, backups, and keeping it priv
     removed item for good (with its places on spaces) along with its file and rule. Files in
     `data/unmanaged/` are never deleted; for them the button is Forget, which drops the item but
     keeps the rule, with a "Forgotten" comment, so the file stays excluded but leaves the list.
-- **Adding** happens in the library's folders: "+ Upload here" saves files in that folder of
-  `data/managed/` (replacing a file of the same name there, into the same item) and indexes them
-  like anything put there by hand. "+ Note here" asks for a name and the note's Markdown and saves
-  it there as a `.md` file (named after its first line if left unnamed; numbered if the name is
-  taken). "+ Link here" asks for a URL and writes a link file (below). The Controls page shows
-  what indexing is doing.
+- **Adding** happens in the library's folders, from the "+ Add here" menu by the breadcrumbs.
+  "Upload files…" saves files in that folder of `data/managed/` (replacing a file of the same
+  name there, into the same item) and indexes them like anything put there by hand. "Note…" asks
+  for a name and the note's Markdown and saves it there as a `.md` file (named after its first
+  line if left unnamed; numbered if the name is taken). "Link…" asks for a URL and writes a link
+  file (below). "Folder…" makes a folder; "Space…" makes an empty space (below) there and opens
+  it. The Controls page shows what indexing is doing.
 - **Links** are `.link` files: front matter like a Markdown file's (`title`, `cover`, `tags`),
-  then the URL. "+ Link here" writes one into the folder in `data/managed/`, named after the URL's
+  then the URL. "+ Add here → Link…" writes one into the folder in `data/managed/`, named after the URL's
   host and path (`en.wikipedia.org-wiki-Kissing_number.link`), with the given name or the page's
   title, and the page's own icon (an `apple-touch-icon`, or its largest `icon`) as the cover if it
   declares one. Edit, rename or move them like any file. The page is fetched and its text indexed
@@ -114,7 +115,7 @@ in Docker, hosted models, getting files in and out, backups, and keeping it priv
   "An" ("The Complete Stories" goes under C).
   Everything appears in the folder its file is in. Folders are directories in either tree, shown
   even when empty (unless an index rule excludes them), plus any folder something appears in;
-  "+ Folder here" makes a directory in `data/managed/`. "Remove folder" removes a folder and everything in it, like "Remove from
+  "+ Add here → Folder…" makes a directory in `data/managed/`. "Remove folder" removes a folder and everything in it, like "Remove from
   library": one exclude rule covers its files, and the Controls page lists it as one entry to
   Restore, Delete (which also deletes its directory in `data/managed/`) or Forget (for folders with
   anything in `data/unmanaged/`: what's in `data/managed/` is deleted, nothing else is touched). The 📁
@@ -170,6 +171,35 @@ in Docker, hosted models, getting files in and out, backups, and keeping it priv
   UTF-8; not one reached through a symlink to elsewhere) has an Edit button: the whole file in a
   text box, front matter included. Save (or ⌘S) writes it and indexes it again, keeping the file's
   line endings; if the file changed since editing began, nothing is written and it says so.
+- **Spaces are items**: each space is named, tagged and described by a `.space` file, Markdown
+  with front matter like a note's:
+
+  ```
+  ---
+  title: Shortwave Design
+  space: shortwave-design
+  tags: shortwave
+  cover: /some/image.jpeg
+  ---
+  What the space is for: shown in its details panel.
+  ```
+
+  Its cards, arrows and view are kept in the database. `space:` is its slug: the app writes one
+  into a file in `data/managed/` that has none, and when the file is moved and edited (so its
+  hash no longer finds it) the slug finds its space again. A copied file doesn't take the
+  original's space: it becomes a new, empty one and gets a new slug, and a file changed to
+  another space's slug gets its own back. (Files in `data/unmanaged/` are never written to: their
+  spaces are found by path.) Spaces are listed in the Grid, List and By type like any item
+  ("space" in the type filters), and clicking one opens it; the 📁 panel puts a space on another
+  space as a card (not on itself), and double-clicking that card blends over to it. The details
+  panel shows the description (without a first heading that repeats the title); renaming there
+  rewrites `title` in the file (not its name); tags from the front matter are outlined and only
+  change in the file, tags added there are kept in the database. "Edit description…" opens the
+  space's item page, with its file's editor, tags, spaces and "Remove from library" (which hides
+  the space, restorably, like any item; so does deleting its file). New spaces' files go in the
+  folder they're made in ("Space…" in "+ Add here"), beside the item when made from an item
+  page's Spaces row, beside the original for "Duplicate space", and in `data/managed/spaces/`
+  otherwise.
 - **Double-click** a card on a space to open it. Shift-double-click selects it and every card its
   arrows lead to or come from, in place of the selection. Delete (and ⌘X) take only the
   selected cards that are shown off the space: a card whose file is missing stays.

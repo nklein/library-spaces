@@ -11,6 +11,7 @@
 	let {
 		items,
 		dirs = [],
+		self,
 		inSpace,
 		ontoggle,
 		onaddall,
@@ -19,6 +20,8 @@
 		items: Item[];
 		/** Folders on disk: empty ones show too. */
 		dirs?: string[];
+		/** The open space's own item: it can't go on itself. */
+		self?: number;
 		inSpace: Set<number>;
 		ontoggle: (item: Item, add: boolean) => void;
 		/** Put all of these on the space (⌘A: everything shown). */
@@ -58,6 +61,7 @@
 		items.some((i) => i.kind === 'folder' && folderPathOf(i) === f.dir && inSpace.has(i.id));
 
 	function toggle(item: Item) {
+		if (item.id === self) return;
 		ontoggle(item, !inSpace.has(item.id));
 	}
 
@@ -67,7 +71,7 @@
 		// Not while typing; the tag menu may still have focus after choosing a tag, which is fine.
 		if ((e.target as Element).closest?.('input, textarea, [contenteditable]')) return;
 		e.preventDefault();
-		onaddall(shown.items);
+		onaddall(shown.items.filter((i) => i.id !== self));
 	}
 </script>
 
@@ -142,17 +146,19 @@
 			<div class="grid">
 				{#each g.items as item (item.id)}
 					{@const on = inSpace.has(item.id)}
+					{@const itself = item.id === self}
 					<ItemCard
 						{item}
 						folder={flat || tags.length ? subfolderOf(item, dir) : ''}
-						class={on ? 'on' : 'off'}
+						class={itself ? 'itself' : on ? 'on' : 'off'}
 						role="checkbox"
 						aria-checked={on}
-						tabindex={0}
+						aria-disabled={itself}
+						tabindex={itself ? -1 : 0}
 						onclick={() => toggle(item)}
 						onkeydown={(e) => (e.key === ' ' || e.key === 'Enter') && (e.preventDefault(), toggle(item))}
 					>
-						<span class="badge">{on ? '✓ On this space' : '+ Add'}</span>
+						<span class="badge">{itself ? 'This space' : on ? '✓ On this space' : '+ Add'}</span>
 					</ItemCard>
 				{/each}
 			</div>
@@ -193,6 +199,7 @@
 	.picker :global(.item) { cursor: pointer; }
 	.picker :global(.item.off) { opacity: 0.6; }
 	.picker :global(.item.on) { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+	.picker :global(.item.itself) { opacity: 0.5; cursor: default; }
 	.picker :global(.item:hover) { opacity: 1; }
 	.badge { margin-left: auto; font-size: 0.75rem; color: var(--accent); white-space: nowrap; }
 </style>

@@ -93,7 +93,7 @@ export function textUndo(target: EventTarget | null): boolean {
 }
 
 /** A space as the server has it: its cards and arrows, name and tags. */
-export type SpaceNow = { id: number; name: string; tags: string[]; cards: SpaceCard[]; arrows: SpaceArrow[] };
+export type SpaceNow = { id: number; name: string; tags: string[]; fileTags: string[]; cards: SpaceCard[]; arrows: SpaceArrow[] };
 
 /** What an undo did (see Undone in #lib/server/undo.ts): the page shows `space`, or goes to `href`. */
 export type Undone = { message: string; space?: SpaceNow; href?: string };

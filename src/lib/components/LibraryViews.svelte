@@ -34,7 +34,8 @@
 
 	/** Form actions keep the page's settings in the URL (view, folder, type). */
 	const action = (name: string) => `?${page.url.searchParams}&/${name}`;
-	let naming = $state(false);
+	/** Naming a new folder or space here (a small form under the breadcrumbs). */
+	let naming = $state<'folder' | 'space' | null>(null);
 	const folderName = $derived(data.dir.split('/').at(-1));
 
 	// ---- Adding here: uploads, notes and links go into this folder of data/managed ----
@@ -48,6 +49,19 @@
 	let addError = $state<{ kind: 'upload' | 'note' | 'link'; text: string } | null>(null);
 	/** Where things added here go, as the dialogs say it. */
 	const here = $derived(data.dir ? `“${folderName}”` : 'the top level');
+
+	/** "+ Add here": what was picked. The menu goes back to its label straight away. */
+	function addHere(e: Event & { currentTarget: HTMLSelectElement }) {
+		const what = e.currentTarget.value;
+		e.currentTarget.value = '';
+		if (what === 'upload') fileInput?.click();
+		else if (what === 'note') openDialog(noteDialog);
+		else if (what === 'link') openDialog(linkDialog);
+		else if (what === 'folder' || what === 'space') naming = what;
+	}
+
+	/** Where an item's card goes: a space's item opens the space; anything else, its page. */
+	const itemHref = (item: Item) => (item.kind === 'space' && item.space_id ? `/?space=${item.space_id}` : `/item/${item.id}/`);
 
 	function openDialog(d: HTMLDialogElement | undefined) {
 		addError = null;
@@ -98,11 +112,11 @@
 </script>
 
 {#snippet card(item: Item)}
-	<ItemCard {item} href="/item/{item.id}/" folder={below ? subfolderOf(item) : ''} />
+	<ItemCard {item} href={itemHref(item)} folder={below ? subfolderOf(item) : ''} />
 {/snippet}
 
 {#snippet row(item: Item)}
-	<a class="row" href="/item/{item.id}/">
+	<a class="row" href={itemHref(item)}>
 		<span class="kind">{item.kind}</span>
 		<span class="title">{#if below && subfolderOf(item)}<span class="muted">{subfolderOf(item)}/</span>{/if}{item.title}</span>
 		<span class="muted date">{item.created_at.slice(0, 10)}</span>
@@ -156,12 +170,9 @@
 				<span class="muted">›</span>
 				<a href={href({ dir: c.dir })}>{c.name}</a>
 			{/each}
-			<!-- Uploads, notes (Markdown files) and links (.link files) go into this folder of data/managed. -->
+			<!-- Uploads, notes (Markdown files), links (.link files), folders and spaces (.space files)
+			     go into this folder of data/managed. -->
 			<span class="add-here">
-				<button class="link" disabled={!!adding} onclick={() => fileInput?.click()}>{adding === 'upload' ? 'Uploading…' : '+ Upload here'}</button>
-				<button class="link" disabled={!!adding} onclick={() => openDialog(noteDialog)}>+ Note here</button>
-				<button class="link" disabled={!!adding} onclick={() => openDialog(linkDialog)}>+ Link here</button>
-				<button class="link" onclick={() => (naming = !naming)}>+ Folder here</button>
 				{#if data.dir}
 					<form
 						method="POST"
@@ -184,25 +195,39 @@
 						<button class="link danger-link">Remove folder</button>
 					</form>
 				{/if}
+				<!-- Last in the row: the easiest place to reach for. -->
+				<select class="add-menu" aria-label="Add here" disabled={!!adding} onchange={addHere}>
+					<option value="">{adding === 'upload' ? 'Uploading…' : '+ Add here'}</option>
+					<option value="upload">Upload files…</option>
+					<option value="note">Note…</option>
+					<option value="link">Link…</option>
+					<option value="folder">Folder…</option>
+					<option value="space">Space…</option>
+				</select>
 			</span>
 		</nav>
 	{/if}
 	{#if naming}
+		<!-- A new folder stays on this page; a new space opens (the action redirects to it). -->
 		<form
 			class="new-folder"
 			method="POST"
-			action={action('newFolder')}
+			action={action(naming === 'folder' ? 'newFolder' : 'space')}
 			use:enhance={() => async ({ result, update }) => {
 				await update();
-				if (result.type === 'success') naming = false;
+				if (result.type === 'success' || result.type === 'redirect') naming = null;
 			}}
 		>
 			<input type="hidden" name="dir" value={data.dir} />
-			<!-- svelte-ignore a11y_autofocus -->
-			<input name="folderName" autocomplete="off" placeholder="New folder name" aria-label="New folder name" autofocus required
-				onkeydown={(e) => e.key === 'Escape' && (naming = false)} />
-			<button>Make folder</button>
-			<button type="button" class="secondary" onclick={() => (naming = false)}>Cancel</button>
+			{#key naming}
+				<!-- svelte-ignore a11y_autofocus -->
+				<input name={naming === 'folder' ? 'folderName' : 'spaceName'} autocomplete="off" required autofocus
+					placeholder={naming === 'folder' ? 'New folder name' : 'New space name'}
+					aria-label={naming === 'folder' ? 'New folder name' : 'New space name'}
+					onkeydown={(e) => e.key === 'Escape' && (naming = null)} />
+			{/key}
+			<button>{naming === 'folder' ? 'Make folder' : 'Make space'}</button>
+			<button type="button" class="secondary" onclick={() => (naming = null)}>Cancel</button>
 		</form>
 	{/if}
 	{#if error}<p class="error small">{error}</p>{/if}
@@ -354,7 +379,27 @@
 	.link { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; font: inherit; text-decoration: underline; }
 	.danger-link { color: var(--danger, #b42318); }
 	.new-folder { display: flex; gap: 0.5rem; align-items: center; margin: -0.25rem 0 1rem; max-width: 32rem; }
-	.new-folder input[name='folderName'] { flex: 1; }
+	.new-folder input:not([type='hidden']) { flex: 1; }
+	/* Styled as a secondary button (outlined, like Duplicate space) with a faint tint of the accent so it's
+	   easy to spot, and its own arrow in the text colour. */
+	.add-menu {
+		width: auto; appearance: none; cursor: pointer; font-size: 0.85rem; font-weight: 600;
+		padding: 0.3rem 1.6rem 0.3rem 0.75rem; border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border));
+		border-radius: 6px;
+		background: color-mix(in srgb, var(--accent) 12%, transparent) no-repeat right 0.55rem center / 0.6rem
+			url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%231d1c1a' stroke-width='1.6'/%3E%3C/svg%3E");
+		color: var(--text);
+	}
+	@media (prefers-color-scheme: dark) {
+		.add-menu {
+			/* A dark background needs more of the tint to show it. */
+			background-color: color-mix(in srgb, var(--accent) 22%, transparent);
+			background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23ecebe8' stroke-width='1.6'/%3E%3C/svg%3E");
+		}
+	}
+	.add-menu:disabled { opacity: 0.6; cursor: progress; }
+	/* The open list in the page's own colours, not the button's. */
+	.add-menu option { background: var(--bg); color: var(--text); font-weight: normal; }
 	.folders { margin-bottom: 1rem; }
 	.folder-card { display: flex; flex-direction: column; gap: 0.25rem; text-decoration: none; color: var(--text); }
 	.folder-card:hover { border-color: var(--accent); }

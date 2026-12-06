@@ -7,7 +7,7 @@ import type { RequestHandler } from './$types';
 export const GET: RequestHandler = ({ params }) => {
 	const space = getSpace(Number(params.id));
 	if (!space) error(404, 'No such space');
-	return json({ id: space.id, name: space.name, tags: space.tags, cards: spaceCards(space.id), arrows: spaceArrows(space.id) });
+	return json({ id: space.id, name: space.name, tags: space.tags, fileTags: space.fileTags, cards: spaceCards(space.id), arrows: spaceArrows(space.id) });
 };
 
 /** Saves one change made on a space's canvas (view, card positions, arrows). */

@@ -1,6 +1,7 @@
 import { browse, byTitle, folderOf, inside } from '#lib/browse.ts';
 import { countKinds, listShownItems } from '#lib/server/db.ts';
 import {
+	createSpace,
 	defaultSpace,
 	getSpace,
 	lastLibraryPage,
@@ -18,6 +19,8 @@ import { diskFolders, foldersChanged, saveLink, saveNote, saveUpload, type SyncE
 import { paths, within } from '#lib/server/paths.ts';
 import { mkdir } from 'node:fs/promises';
 import { recordRemoveFolder } from '#lib/server/undo.ts';
+import { spaceDescription, spaceItem } from '#lib/server/spacefiles.ts';
+import { renderMarkdown } from '#lib/server/render.ts';
 import type { Actions, PageServerLoad } from './$types';
 
 const VIEWS = ['spaces', 'grid', 'list', 'kinds'] as const;
@@ -42,11 +45,16 @@ export const load: PageServerLoad = async ({ url }) => {
 		if (!space) error(404, 'No such space');
 		rememberLibraryPage(`space=${space.id}`, space.id);
 		// Every space comes along, so the navigator can blend between them without loading.
-		const spaces: SpaceData[] = listSpaces().map((s) => ({
-			space: s,
-			cards: spaceCards(s.id),
-			arrows: spaceArrows(s.id)
-		}));
+		const spaces: SpaceData[] = await Promise.all(
+			listSpaces().map(async (s) => {
+				const item = spaceItem(s.id);
+				return {
+					space: { ...s, description: item ? await renderMarkdown(spaceDescription(item)) : '' },
+					cards: spaceCards(s.id),
+					arrows: spaceArrows(s.id)
+				};
+			})
+		);
 		return {
 			view,
 			fullBleed: true, // the layout lets the canvas fill the window below the header
@@ -96,7 +104,7 @@ const notIndexed = (r: SyncEvent) =>
 	`Saved as data/${r.path} but not indexed: ${r.status}${r.message ? ` (${r.message})` : ''}.`;
 
 export const actions: Actions = {
-	/** "+ Upload here": files saved in this folder of data/managed and indexed, as if put there by hand. */
+	/** "+ Add here → Upload files…": files saved in this folder of data/managed and indexed, as if put there by hand. */
 	upload: async ({ request }) => {
 		const form = await request.formData();
 		const dir = cleanFolder(String(form.get('dir') ?? ''));
@@ -113,7 +121,7 @@ export const actions: Actions = {
 		}
 		if (problems.length) return fail(500, { addError: problems.join('\n') });
 	},
-	/** "+ Note here": a Markdown file in this folder of data/managed. */
+	/** "+ Add here → Note…": a Markdown file in this folder of data/managed. */
 	note: async ({ request }) => {
 		const form = await request.formData();
 		const dir = cleanFolder(String(form.get('dir') ?? ''));
@@ -125,7 +133,7 @@ export const actions: Actions = {
 		}
 		if (!r.itemId) return fail(500, { addError: notIndexed(r) });
 	},
-	/** "+ Link here": a .link file in this folder of data/managed, its page fetched and indexed. */
+	/** "+ Add here → Link…": a .link file in this folder of data/managed, its page fetched and indexed. */
 	link: async ({ request }) => {
 		const form = await request.formData();
 		const dir = cleanFolder(String(form.get('dir') ?? ''));
@@ -136,6 +144,19 @@ export const actions: Actions = {
 		} catch (e) {
 			return fail(500, { addError: message(e) });
 		}
+	},
+	/** "+ Add here → Space…": a new, empty space, its .space file in this folder of data/managed. Opens it. */
+	space: async ({ request }) => {
+		const form = await request.formData();
+		const name = String(form.get('spaceName') ?? '').trim();
+		if (!name) return fail(400, { folderError: 'Give the space a name.' });
+		let id: number;
+		try {
+			id = createSpace(name, cleanFolder(String(form.get('dir') ?? ''))).id;
+		} catch (e) {
+			return fail(500, { folderError: message(e) });
+		}
+		redirect(303, `/?space=${id}`);
 	},
 	/**
 	 * A new (empty) folder inside the one being shown: a directory in data/managed (even inside a

@@ -6,6 +6,7 @@ import { db, getMeta, setItemTags, setMeta } from './db';
 import { decodeText, detectKind, frontMatterFields, PREVIEW_CHARS, sha256, type Range } from './ingest';
 import { fetchUrl, linkFileName, linkFileText, pageIcon } from './links';
 import { locateFileSync, paths, within } from './paths';
+import { freeSlug, slugify } from './spacefiles';
 
 /**
  * Text files used to be stored whole in the database: once in items.content and again, in pieces,
@@ -318,4 +319,37 @@ async function writeLinkFiles() {
 		).run(rel, cover, sha256(new TextEncoder().encode(text)), st.size, st.mtimeMs, link.id);
 		console.log(`[migrate] link ${link.id} is now data/managed/${rel}${cover ? '' : ' (no icon found for a cover)'}`);
 	}
+}
+
+// ---- Spaces become items ----
+
+/**
+ * Spaces were rows with a name and a table of tags. Now each is named, tagged and described by a
+ * .space file (its item). This writes a file for each space that has none, in data/managed/spaces,
+ * moves its tags onto the item (as tags added in the app, not into the file), and drops the old
+ * name column and space_tags table. Done once: it runs only while spaces still has a name column.
+ */
+export function spacesAsItems() {
+	const columns = new Set((db.prepare(`PRAGMA table_info(spaces)`).all() as { name: string }[]).map((c) => c.name));
+	if (!columns.has('name')) return;
+	const spaces = db.prepare(`SELECT id, name FROM spaces WHERE item_id IS NULL ORDER BY id`).all() as { id: number; name: string }[];
+	const tagsOf = db.prepare(`SELECT tag FROM space_tags WHERE space_id = ?`).pluck();
+	db.transaction(() => {
+		for (const s of spaces) {
+			const slug = freeSlug(slugify(s.name));
+			const rel = `spaces/${slug}.space`;
+			const abs = within(paths.managed, rel);
+			mkdirSync(dirname(abs), { recursive: true });
+			writeFileSync(abs, `---\ntitle: ${JSON.stringify(s.name)}\nspace: ${slug}\n---\n`, { flag: 'wx' });
+			const itemId = Number(
+				db
+					.prepare(`INSERT INTO items (kind, title, file_path, tree, content, preview) VALUES ('space', ?, ?, 'managed', '', '')`)
+					.run(s.name, rel).lastInsertRowid
+			);
+			setItemTags(itemId, tagsOf.all(s.id) as string[], false);
+			db.prepare(`UPDATE spaces SET item_id = ?, slug = ? WHERE id = ?`).run(itemId, slug, s.id);
+		}
+		db.exec(`DROP TABLE IF EXISTS space_tags; ALTER TABLE spaces DROP COLUMN name;`);
+	})();
+	console.log(`[migrate] ${spaces.length} space${spaces.length === 1 ? '' : 's'} given .space files in data/managed/spaces`);
 }

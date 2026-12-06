@@ -1,6 +1,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { db, getMeta, itemTags, setItemTags, setMeta } from './db';
 import { restoreFolder, restoreItem } from './folders';
+import { discardSpace } from './spacefiles';
 import type { SpaceArrow, SpaceCard } from '#lib/types.ts';
 
 /**
@@ -162,9 +163,16 @@ export function recordPanelRemove(spaceId: number, ids: number[], sofar: unknown
 	return seal({ ...r, added: [...added], removed: [...r.removed, ...kept], arrows });
 }
 
-const spaceTags = (id: number) =>
-	db.prepare(`SELECT tag FROM space_tags WHERE space_id = ? ORDER BY tag COLLATE NOCASE`).pluck().all(id) as string[];
 const ownTags = (id: number) => itemTags(id).filter((t) => !t.fromFile).map((t) => t.tag);
+/** A space's item: its name and tags are the item's. */
+const spaceItemId = (id: number) => db.prepare(`SELECT item_id FROM spaces WHERE id = ?`).pluck().get(id) as number | null | undefined;
+/** A space's tags added in the app (those from its file's front matter can't be undone here). */
+const spaceTags = (id: number) => {
+	const item = spaceItemId(id);
+	return item ? ownTags(item) : [];
+};
+const spaceName = (id: number) =>
+	(db.prepare(`SELECT i.title FROM spaces s JOIN items i ON i.id = s.item_id WHERE s.id = ?`).pluck().get(id) as string | undefined) ?? '';
 
 /**
  * Before a space's tags change: the record of what they were. `after` is the tab's last record:
@@ -224,13 +232,16 @@ export const recordRemoveFolder = (path: string, back: string) => seal({ kind: '
 // --- Undoing ---------------------------------------------------------------------------------
 
 /** A space as it is after an undo, for the canvas to show. */
-export type SpaceNow = { id: number; name: string; tags: string[]; cards: SpaceCard[]; arrows: SpaceArrow[] };
+export type SpaceNow = { id: number; name: string; tags: string[]; fileTags: string[]; cards: SpaceCard[]; arrows: SpaceArrow[] };
 
 function spaceNow(id: number): SpaceNow {
+	const item = spaceItemId(id);
+	const tags = item ? itemTags(item) : [];
 	return {
 		id,
-		name: (db.prepare(`SELECT name FROM spaces WHERE id = ?`).pluck().get(id) as string | undefined) ?? '',
-		tags: spaceTags(id),
+		name: spaceName(id),
+		tags: tags.map((t) => t.tag),
+		fileTags: tags.filter((t) => t.fromFile).map((t) => t.tag),
 		cards: db.prepare(`SELECT item_id, x, y, z FROM space_cards WHERE space_id = ?`).all(id) as SpaceCard[],
 		arrows: db
 			.prepare(`SELECT id, from_item, to_item, style, bend_x, bend_y FROM space_arrows WHERE space_id = ?`)
@@ -342,12 +353,10 @@ function tagsMessage(now: string[], back: string[]): string {
 }
 
 function undoSpaceTags(r: Extract<UndoRecord, { kind: 'spaceTags' }>): string {
-	const now = spaceTags(r.space);
-	db.transaction(() => {
-		db.prepare(`DELETE FROM space_tags WHERE space_id = ?`).run(r.space);
-		const add = db.prepare(`INSERT OR IGNORE INTO space_tags (space_id, tag) SELECT id, ? FROM spaces WHERE id = ?`);
-		for (const tag of r.tags) add.run(tag, r.space);
-	})();
+	const item = spaceItemId(r.space);
+	if (!item) return 'Nothing to undo: that space is gone.';
+	const now = ownTags(item);
+	setItemTags(item, r.tags, false);
 	return tagsMessage(now, r.tags);
 }
 
@@ -414,8 +423,7 @@ function undoPanel(r: PanelRecord): string {
 
 function undoItemSpaces(r: Extract<UndoRecord, { kind: 'itemSpaces' }>): string {
 	if (!db.prepare(`SELECT 1 FROM items WHERE id = ?`).get(r.item)) return 'Nothing to undo: that item is gone.';
-	const nameOf = db.prepare(`SELECT name FROM spaces WHERE id = ?`).pluck();
-	const names = (ids: number[]) => ids.map((id) => `“${nameOf.get(id)}”`).join(', ');
+	const names = (ids: number[]) => ids.map((id) => `“${spaceName(id)}”`).join(', ');
 	const was = new Set(r.cards.map((c) => c.space));
 	const back: number[] = [];
 	let off: number[] = [];
@@ -436,11 +444,10 @@ function undoItemSpaces(r: Extract<UndoRecord, { kind: 'itemSpaces' }>): string 
 		// The spaces the run made go again, if nothing else has been put on them since.
 		const empty = db.prepare(`SELECT NOT EXISTS (SELECT 1 FROM space_cards WHERE space_id = ?)`).pluck();
 		for (const id of r.made) {
-			const name = nameOf.get(id) as string | undefined;
-			if (name === undefined || !empty.get(id)) continue;
-			gone.push(`“${name}”`);
+			if (!db.prepare(`SELECT 1 FROM spaces WHERE id = ?`).get(id) || !empty.get(id)) continue;
+			gone.push(`“${spaceName(id)}”`);
 			off = off.filter((o) => o !== id); // "removed the new space" says it
-			db.prepare(`DELETE FROM spaces WHERE id = ?`).run(id);
+			discardSpace(id); // its file and item too
 			// The Library link shouldn't lead to it.
 			if (getMeta('last_library') === `space=${id}`) setMeta('last_library', '');
 		}

@@ -1,49 +1,56 @@
-import { db, getMeta, setMeta } from './db';
+import { db, getItem, getMeta, itemTags, setItemTags, setMeta } from './db';
+import { folderOf } from '#lib/browse.ts';
+import { locateFileSync } from './paths';
+import { createSpace as createSpaceFile, duplicateSpace as duplicateSpaceFile, renameSpace } from './spacefiles';
 import {
 	ARROW_STYLES,
 	type Space,
 	type SpaceArrow,
 	type PastedArrow,
 	type SpaceCard,
-	type SpaceOp
+	type SpaceOp,
+	type Tree
 } from '#lib/types.ts';
 import { cleanTags } from '#lib/tags.ts';
 import { recordDelete, recordMove, recordPanelAdd, recordPanelRemove, recordSpaceTags } from './undo';
 import { CARD_WIDTH, DEFAULT_HEIGHT, freeSpot } from '#lib/spots.ts';
 
-type SpaceRow = Omit<Space, 'tags'>;
+type SpaceRow = Omit<Space, 'tags' | 'fileTags' | 'editable'> & { tree: Tree | null; file_path: string | null };
 
-const tagsOf = db.prepare(`SELECT tag FROM space_tags WHERE space_id = ? ORDER BY tag COLLATE NOCASE`).pluck();
-const withTags = (row: SpaceRow): Space => ({ ...row, tags: tagsOf.all(row.id) as string[] });
+// A space is shown while its item is in the library and its file can be found, like any item.
+const SPACE_SQL = `SELECT s.id, s.item_id, s.slug, i.title AS name, i.tree, i.file_path, s.scale, s.center_x, s.center_y
+	FROM spaces s JOIN items i ON i.id = s.item_id WHERE i.removed_at IS NULL`;
+
+function fromRow(row: SpaceRow): Space {
+	const tags = itemTags(row.item_id);
+	const { tree, file_path: _path, ...rest } = row;
+	return {
+		...rest,
+		tags: tags.map((t) => t.tag).sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' })),
+		fileTags: tags.filter((t) => t.fromFile).map((t) => t.tag),
+		editable: tree !== 'unmanaged'
+	};
+}
+const shown = (row: SpaceRow) => locateFileSync(row) !== null;
 
 export function listSpaces(): Space[] {
-	const rows = db
-		.prepare(`SELECT id, name, scale, center_x, center_y FROM spaces ORDER BY id`)
-		.all() as SpaceRow[];
-	return rows.map(withTags);
+	return (db.prepare(`${SPACE_SQL} ORDER BY s.id`).all() as SpaceRow[]).filter(shown).map(fromRow);
 }
 
 export function getSpace(id: number): Space | undefined {
-	const row = db
-		.prepare(`SELECT id, name, scale, center_x, center_y FROM spaces WHERE id = ?`)
-		.get(id) as SpaceRow | undefined;
-	return row && withTags(row);
+	const row = db.prepare(`${SPACE_SQL} AND s.id = ?`).get(id) as SpaceRow | undefined;
+	return row && shown(row) ? fromRow(row) : undefined;
 }
 
-export function createSpace(name: string, tags: string[] = []): Space {
-	const id = db.transaction(() => {
-		const id = Number(db.prepare(`INSERT INTO spaces (name) VALUES (?)`).run(name).lastInsertRowid);
-		const addTag = db.prepare(`INSERT OR IGNORE INTO space_tags (space_id, tag) VALUES (?, ?)`);
-		for (const tag of tags) addTag.run(id, tag);
-		return id;
-	})();
-	return getSpace(id)!;
+/** A new, empty space, its file in `folder` of data/managed. */
+export function createSpace(name: string, folder = ''): Space {
+	return getSpace(createSpaceFile(cleanName(name), folder))!;
 }
 
 /** The space last viewed, else the first one (creating one if there are none yet). */
 export function defaultSpace(): Space {
 	const last = Number(getMeta('last_space'));
-	return (last && getSpace(last)) || listSpaces()[0] || createSpace('Home');
+	return (last && getSpace(last)) || listSpaces()[0] || createSpace('Home', 'spaces');
 }
 
 /**
@@ -63,7 +70,9 @@ export const lastLibraryPage = () => getMeta('last_library');
  * (ignoring case), its name and number, "Home (#3)". The item page picks spaces by label.
  */
 export function spaceLabels(): { id: number; name: string; label: string }[] {
-	const spaces = db.prepare(`SELECT id, name FROM spaces ORDER BY name COLLATE NOCASE, id`).all() as { id: number; name: string }[];
+	const spaces = listSpaces()
+		.map((s) => ({ id: s.id, name: s.name }))
+		.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) || a.id - b.id);
 	const count = new Map<string, number>();
 	for (const s of spaces) count.set(s.name.toLowerCase(), (count.get(s.name.toLowerCase()) ?? 0) + 1);
 	return spaces.map((s) => ({ ...s, label: count.get(s.name.toLowerCase())! > 1 ? `${s.name} (#${s.id})` : s.name }));
@@ -90,14 +99,19 @@ export function itemSpaces(itemId: number): { id: number; arrows: number }[] {
 export function setItemSpaces(itemId: number, labels: string[]): number[] {
 	return db.transaction(() => {
 		const made: number[] = [];
+		const item = getItem(itemId);
 		const byLabel = new Map(spaceLabels().map((s) => [s.label.toLowerCase(), s.id]));
+		// Checked before any space is made: a new space's file is written straight away.
+		if (item?.space_id && labels.some((l) => byLabel.get(cleanName(l).toLowerCase()) === item.space_id))
+			throw new Error('A space can’t be put on itself.');
 		// In the order given: the newest label comes last.
 		const wanted = new Set<number>();
 		for (const label of labels) {
 			const name = cleanName(label);
 			let id = byLabel.get(name.toLowerCase());
 			if (id === undefined) {
-				id = createSpace(name).id;
+				// A new space's file goes beside the item's (in data/managed).
+				id = createSpace(name, item ? folderOf(item) : '').id;
 				made.push(id);
 				byLabel.set(name.toLowerCase(), id);
 			}
@@ -145,7 +159,7 @@ function cleanName(name: unknown): string {
 
 /** "Home copy", or "Home copy 2" etc. if that name is taken. */
 function copyName(name: string): string {
-	const taken = new Set(db.prepare(`SELECT name FROM spaces`).pluck().all() as string[]);
+	const taken = new Set(listSpaces().map((s) => s.name));
 	const base = `${name} copy`;
 	for (let n = 1; ; n++) {
 		const candidate = n === 1 ? base : `${base} ${n}`;
@@ -153,26 +167,11 @@ function copyName(name: string): string {
 	}
 }
 
-/** A copy of a space: same cards in the same places, arrows, tags and view. */
+/** A copy of a space: same cards in the same places, arrows, tags and view; its file beside the original's. */
 export function duplicateSpace(id: number): number {
-	return db.transaction(() => {
-		const src = getSpace(id);
-		if (!src) throw new Error('No such space.');
-		const copy = Number(
-			db
-				.prepare(`INSERT INTO spaces (name, scale, center_x, center_y) VALUES (?, ?, ?, ?)`)
-				.run(copyName(src.name), src.scale, src.center_x, src.center_y).lastInsertRowid
-		);
-		db.prepare(`INSERT INTO space_tags (space_id, tag) SELECT ?, tag FROM space_tags WHERE space_id = ?`).run(copy, id);
-		db.prepare(
-			`INSERT INTO space_cards (space_id, item_id, x, y, z) SELECT ?, item_id, x, y, z FROM space_cards WHERE space_id = ?`
-		).run(copy, id);
-		db.prepare(
-			`INSERT INTO space_arrows (space_id, from_item, to_item, style, bend_x, bend_y)
-			 SELECT ?, from_item, to_item, style, bend_x, bend_y FROM space_arrows WHERE space_id = ?`
-		).run(copy, id);
-		return copy;
-	})();
+	const src = getSpace(id);
+	if (!src) throw new Error('No such space.');
+	return duplicateSpaceFile(id, copyName(src.name));
 }
 
 const finite = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n);
@@ -296,16 +295,16 @@ export function applySpaceOp(
 			})();
 		}
 		case 'rename':
-			db.prepare(`UPDATE spaces SET name = ? WHERE id = ?`).run(cleanName(op.name), spaceId);
+			renameSpace(spaceId, cleanName(op.name));
 			return {};
 		case 'tags': {
-			const tags = cleanTags(op.tags);
+			// The tags added in the app: those from the file's front matter stay, whatever is sent.
+			const space = getSpace(spaceId);
+			if (!space) throw new Error('No such space.');
+			const fixed = new Set(space.fileTags.map((t) => t.toLowerCase()));
+			const tags = cleanTags(op.tags).filter((t) => !fixed.has(t.toLowerCase()));
 			const undo = recordSpaceTags(spaceId, op.after);
-			db.transaction(() => {
-				db.prepare(`DELETE FROM space_tags WHERE space_id = ?`).run(spaceId);
-				const add = db.prepare(`INSERT INTO space_tags (space_id, tag) VALUES (?, ?)`);
-				for (const tag of tags) add.run(spaceId, tag);
-			})();
+			setItemTags(space.item_id, tags, false);
 			return { undo };
 		}
 		case 'duplicate':

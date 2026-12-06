@@ -194,6 +194,9 @@
 	<div>
 		<span class="kind">{item.kind}</span>
 		<h1>{item.title}</h1>
+		{#if item.kind === 'space' && item.space_id}
+			<p><a class="open-space" href="/?space={item.space_id}">Open the space →</a></p>
+		{/if}
 		{#if item.source?.startsWith('http')}
 			<a href={item.source} target="_blank" rel="noopener noreferrer">{item.source}</a>
 		{/if}
@@ -382,7 +385,7 @@
 	{/if}
 {:else if item.kind === 'code'}
 	{@html data.rendered.html}
-{:else if item.kind === 'markdown'}
+{:else if item.kind === 'markdown' || item.kind === 'space'}
 	{#if item.cover || front.length}
 		<!-- Front matter. The page is /item/<id>/, so the cover's relative path resolves beside the file. -->
 		<section class="front card">
@@ -399,7 +402,11 @@
 			{/if}
 		</section>
 	{/if}
-	<article class="card prose">{@html data.rendered.html}</article>
+	{#if data.rendered.html?.trim()}
+		<article class="card prose">{@html data.rendered.html}</article>
+	{:else if item.kind === 'space'}
+		<p class="muted small">No description yet: Edit adds one, after the front matter.</p>
+	{/if}
 {:else if data.page}
 	{#await data.page.refused}
 		<div class="page-frame waiting"></div>

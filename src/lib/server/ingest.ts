@@ -34,6 +34,7 @@ const PDF_MIME = 'application/pdf';
 export function detectKind(filename: string, mime = ''): ItemKind {
 	const ext = extname(filename).toLowerCase();
 	if (ext === LINK_EXT) return 'link';
+	if (ext === '.space') return 'space';
 	if (mime.startsWith('image/') || ext in IMAGE_MIME || ext === '.svg') return 'image';
 	if (ext === '.pdf' || mime === PDF_MIME) return 'pdf';
 	if (ext === '.tex' || ext === '.sty' || ext === '.bib') return 'latex';
@@ -280,7 +281,8 @@ export async function indexFile(
 			mime: ext === '.svg' ? SVG_MIME : kind === 'pdf' ? PDF_MIME : IMAGE_MIME[ext], filePath: rel, tree,
 			sha256: hash,
 			fileTags: [],
-			...(kind === 'markdown' ? frontMatterFields(content, title) : {})
+			...(kind === 'markdown' ? frontMatterFields(content, title) : {}),
+			...(kind === 'space' ? spaceFields(content, title) : {})
 		},
 		existing?.id ?? replaceId
 	);
@@ -399,6 +401,20 @@ export function frontMatterFields(
 		// `tags: [a, b]`, a `- a` list, or `tags: a, b`.
 		fileTags: cleanTags(Array.isArray(tags) ? tags : tags.split(','))
 	};
+}
+
+/**
+ * What a .space file's front matter says about its space's item, as for Markdown, except that its
+ * card shows the start of its description (the body), not the front matter fields (the slug).
+ */
+function spaceFields(content: string, fileName: string): ReturnType<typeof frontMatterFields> {
+	const name = fileName.replace(/\.space$/i, '');
+	const fields = frontMatterFields(content, name);
+	const body = parseFrontMatter(content)?.body ?? content;
+	// Without a first heading that only repeats the title.
+	const heading = body.match(/^\s*#\s+(.+?)\s*#*\s*(?:\r?\n|$)/);
+	const rest = heading && heading[1].trim().toLowerCase() === fields.title.toLowerCase() ? body.slice(heading[0].length) : body;
+	return { ...fields, preview: rest.trim().slice(0, PREVIEW_CHARS) };
 }
 
 /**

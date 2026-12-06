@@ -43,18 +43,16 @@ db.exec(`
 	CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 
 	-- Spaces: infinite canvases of cards. The view is the world point at the canvas center + scale.
+	-- Each is named, tagged and described by its item, a .space file (kind 'space'); its slug is
+	-- the id in that file's front matter, which finds the space again when the file moves.
 	CREATE TABLE IF NOT EXISTS spaces (
 		id         INTEGER PRIMARY KEY,
-		name       TEXT NOT NULL,
+		item_id    INTEGER REFERENCES items(id) ON DELETE SET NULL,
+		slug       TEXT,
 		scale      REAL NOT NULL DEFAULT 1,
 		center_x   REAL NOT NULL DEFAULT 0,
 		center_y   REAL NOT NULL DEFAULT 0,
 		created_at TEXT NOT NULL DEFAULT (datetime('now'))
-	);
-	CREATE TABLE IF NOT EXISTS space_tags (
-		space_id INTEGER NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
-		tag      TEXT NOT NULL,
-		PRIMARY KEY (space_id, tag)
 	);
 	-- An item can be on many spaces, at a different place on each.
 	CREATE TABLE IF NOT EXISTS space_cards (
@@ -117,6 +115,13 @@ const cardColumns = new Set(
 );
 // Stacking order on the space: higher is drawn on top.
 if (!cardColumns.has('z')) db.exec(`ALTER TABLE space_cards ADD COLUMN z INTEGER NOT NULL DEFAULT 0`);
+// Spaces became items (see spacesAsItems in migrate.ts, which drops the old name and space_tags).
+const spaceColumns = new Set(
+	(db.prepare(`PRAGMA table_info(spaces)`).all() as { name: string }[]).map((c) => c.name)
+);
+if (!spaceColumns.has('item_id')) db.exec(`ALTER TABLE spaces ADD COLUMN item_id INTEGER REFERENCES items(id) ON DELETE SET NULL`);
+if (!spaceColumns.has('slug')) db.exec(`ALTER TABLE spaces ADD COLUMN slug TEXT`);
+db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS spaces_slug ON spaces(slug) WHERE slug IS NOT NULL`);
 // Keyword index over chunk text, for exact terms (names, identifiers) that embeddings miss.
 // Trigram tokens match any substring of 3+ characters, case-insensitively. It is contentless: only
 // the index is stored, not the text (that stays in the files). Rows share ids with chunks.
@@ -202,7 +207,8 @@ export function hasVectorTable() {
 export function listItems(kind?: ItemKind): Item[] {
 	// `content` here is only the preview; getItem has the stored text, if any.
 	const sql = `SELECT id, kind, title, source, mime, file_path, tree, folder, cover,
-		coalesce(preview, substr(content, 1, 400)) AS content, created_at
+		coalesce(preview, substr(content, 1, 400)) AS content, created_at,
+		(SELECT s.id FROM spaces s WHERE s.item_id = items.id) AS space_id
 		FROM items WHERE removed_at IS NULL ${kind ? 'AND kind = ?' : ''} ORDER BY created_at DESC, id DESC`;
 	const items = (kind ? db.prepare(sql).all(kind) : db.prepare(sql).all()) as Item[];
 	const tags = new Map<number, string[]>();
@@ -260,7 +266,9 @@ export function countKinds(items: Item[]): Record<string, number> {
 }
 
 export function getItem(id: number): Item | undefined {
-	const item = db.prepare(`SELECT * FROM items WHERE id = ?`).get(id) as Item | undefined;
+	const item = db
+		.prepare(`SELECT *, (SELECT s.id FROM spaces s WHERE s.item_id = items.id) AS space_id FROM items WHERE id = ?`)
+		.get(id) as Item | undefined;
 	if (item) item.tags = itemTags(id).map((t) => t.tag);
 	return item;
 }

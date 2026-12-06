@@ -8,6 +8,7 @@ import { addItem, detectKind, indexFetchedLink, indexFile, looksBinary, markInde
 import { ModelError } from './models';
 import { fetchUrl, htmlToText, linkFileName, linkFileText, pageIcon } from './links';
 import { inTree, locateFile, paths, shownPath, TREES, within } from './paths';
+import { adoptMovedSpace, isSpaceFile, syncSpaceFile } from './spacefiles';
 import { excludesEntry, explain, onRulesChanged, rules, watchRules } from './rules';
 
 /**
@@ -199,6 +200,14 @@ async function ingestOne(tree: Tree, rel: string, abs: string): Promise<'ok' | '
 		return 'failed';
 	} finally {
 		state.current = null;
+		// A space's file (indexed, or not if the model server is down): its item gets its space.
+		if (isSpaceFile(rel)) {
+			try {
+				syncSpaceFile(tree, rel, abs);
+			} catch (e) {
+				console.error(`[files] tying ${key} to its space failed:`, e);
+			}
+		}
 	}
 }
 
@@ -243,7 +252,10 @@ async function syncFile(tree: Tree, rel: string, abs: string, settle = true): Pr
 	// rule was deleted by hand, is re-indexed below: that restores it.)
 	if (existing && !existing.removed_at && existing.file_size === st.size && existing.file_mtime === st.mtimeMs) return;
 	if (await failedBefore(tree, rel, abs)) return;
-	if (!existing && (await adoptMoved(tree, rel, abs, st))) return;
+	// A space's file moved and changed: its slug finds its space, and it's indexed where it is now.
+	const movedSpace = !existing && isSpaceFile(rel) && adoptMovedSpace(tree, rel, abs);
+	if (movedSpace) record({ path: keyOf(tree, rel), status: 'moved', message: 'a space’s file, found by its slug' });
+	if (!existing && !movedSpace && (await adoptMoved(tree, rel, abs, st))) return;
 	if ((await ingestOne(tree, rel, abs)) === 'retry') later(tree, rel, RETRY_MS);
 }
 

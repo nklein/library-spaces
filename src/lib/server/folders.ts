@@ -20,7 +20,7 @@ import { dropThumbnails } from './thumbs';
 
 /**
  * Folders of the library: directories in either tree (shown merged, empty ones too; see
- * diskFolders in sync.ts), and the folders items are shown in. "+ Folder here" makes a directory
+ * diskFolders in sync.ts), and the folders items are shown in. "+ Add here → Folder…" makes a directory
  * in data/managed. A folder item (kind 'folder') stands for a folder explicitly: made when one is
  * put on a space as a card, or removed from the library.
  */

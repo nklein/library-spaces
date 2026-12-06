@@ -1,4 +1,5 @@
-export const KINDS = ['link', 'text', 'markdown', 'pdf', 'latex', 'code', 'image'] as const;
+/** Item types, in the order By type lists them. A 'space' item is a .space file: a space's name, tags and description. */
+export const KINDS = ['space', 'link', 'text', 'markdown', 'pdf', 'latex', 'code', 'image'] as const;
 /**
  * 'folder' isn't among KINDS (the type filters): a folder item stands for a folder of the library,
  * so it can exist while empty and go on spaces as a card. See folderPathOf in browse.ts.
@@ -61,6 +62,8 @@ export interface Item {
 	 * its tree starting with "/" (served from /item/<id>/<cover>, with `?root` for the last).
 	 */
 	cover?: string | null;
+	/** For a space's item (a .space file): the space it opens. */
+	space_id?: number | null;
 }
 
 /** Whether a file-backed item's file still matches what was indexed. */
@@ -109,8 +112,20 @@ export type ArrowStyle = (typeof ARROW_STYLES)[number];
  */
 export interface Space {
 	id: number;
+	/** Its item: the .space file that names, tags and describes it. */
+	item_id: number;
+	/** Its id in its file's front matter (`space: <slug>`), which follows the file when it's moved. */
+	slug: string;
+	/** The item's title. */
 	name: string;
+	/** All its tags: those from its file's front matter and those added in the app. */
 	tags: string[];
+	/** The tags from its file's front matter: they can only be changed in the file. */
+	fileTags: string[];
+	/** Whether its file is in data/managed, so the app can rename it there (never in data/unmanaged). */
+	editable: boolean;
+	/** Its description (the file's body) as HTML, when the page shows it. */
+	description?: string;
 	scale: number;
 	center_x: number;
 	center_y: number;
@@ -163,7 +178,7 @@ export type SpaceOp =
 	| { op: 'rename'; name: string }
 	/** `after`: the tab's last undo record, so a run of tag changes is undone together. */
 	| { op: 'tags'; tags: string[]; after?: string }
-	/** Copies the space (cards, arrows, tags, view); returns the copy's id. */
+	/** Copies the space (its file beside the original's, cards, arrows, tags, view); returns the copy's id. */
 	| { op: 'duplicate' }
 	/** This space was opened (with the dial, which doesn't reload the page): remember it. */
 	| { op: 'visited' }

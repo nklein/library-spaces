@@ -26,6 +26,8 @@ file is for working on the code.
   - `folders.ts` — folder items (empty folders, folder cards), removing/restoring whole folders.
   - `search.ts` — hybrid retrieval (keyword lines via FTS5 + embeddings) and streamed answers.
   - `spaces.ts` — spaces, cards, arrows; `applySpaceOp` handles the canvas's saves.
+  - `spacefiles.ts` — spaces' `.space` files (each space's item: title, tags, description,
+    `space:` slug); making, renaming, duplicating spaces, and tying files to spaces by slug.
   - `undo.ts` — undo records (signed with a key kept in `meta`): undoable changes return one, the
     tab keeps it in sessionStorage (`src/lib/undo.ts`), and ⌘Z sends it to POST `/undo`.
   - `models.ts` — embeddings, streamed answers and image descriptions, through Ollama's API or an

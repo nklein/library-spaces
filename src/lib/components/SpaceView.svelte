@@ -66,8 +66,22 @@
 		view: View;
 		positions: Positions;
 		arrows: SpaceArrow[];
-		/** Name and tags, as edited in the details dialog. */
-		info: { name: string; tags: string[] };
+		/** Name and tags, as edited in the details dialog, and what else it shows. */
+		info: SpaceInfo;
+	}
+
+	/**
+	 * What the details dialog shows of a space: its name, all its tags (fileTags are those from its
+	 * file's front matter, which can't be removed here), its item (the .space file), whether that
+	 * file can be written (it's in data/managed), and its description as HTML.
+	 */
+	interface SpaceInfo {
+		name: string;
+		tags: string[];
+		fileTags: string[];
+		itemId: number;
+		editable: boolean;
+		description: string;
 	}
 
 	// Starting state, read once (this component is remounted when the page reloads).
@@ -79,7 +93,14 @@
 				view: { scale: space.scale, cx: space.center_x, cy: space.center_y },
 				positions: Object.fromEntries(cards.map((c) => [c.item_id, { x: c.x, y: c.y, z: c.z }])),
 				arrows: arrows.map((a) => ({ ...a })),
-				info: { name: space.name, tags: [...space.tags] }
+				info: {
+					name: space.name,
+					tags: [...space.tags],
+					fileTags: [...space.fileTags],
+					itemId: space.item_id,
+					editable: space.editable,
+					description: space.description ?? ''
+				}
 			};
 		}
 		return { store, current: startId };
@@ -357,7 +378,7 @@
 		showSpace(now);
 		// Catching up leaves the name and tags alone while they're being edited; an undo doesn't.
 		if (undone || !(detailsOpen && now.id === current)) {
-			store[now.id].info = { name: now.name, tags: now.tags };
+			store[now.id].info = { ...store[now.id].info, name: now.name, tags: now.tags, fileTags: now.fileTags };
 			if (now.id === current) info = store[now.id].info;
 		}
 	}
@@ -1100,10 +1121,12 @@
 		info.name = name;
 		void send({ op: 'rename', name });
 	}
+	/** The tags added here (those from the file's front matter stay as they are). */
 	function setTags(tags: string[]) {
-		info.tags = [...tags].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+		info.tags = [...info.fileTags, ...tags].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
 		sendUndoable((last) => ({ op: 'tags', tags, after: last }));
 	}
+	const ownTags = $derived(info.tags.filter((t) => !info.fileTags.some((f) => f.toLowerCase() === t.toLowerCase())));
 	/** Copy this space (saving the current view first, so the copy opens the same way) and go to it. */
 	async function duplicate() {
 		unsavedView = null;
@@ -1152,7 +1175,36 @@
 	let dialHeight = $state(0);
 
 	/** The two spaces being blended and how far (eased) from the first to the second. */
+	/**
+	 * Going to a space from its card (double-click): the same blend as the dial's, from this space
+	 * straight to that one (wherever it is in the dial's order), at an unhurried pace.
+	 */
+	let jump = $state<{ from: number; to: number; t: number } | null>(null);
+	const JUMP_MS = 900;
+	function jumpTo(id: number) {
+		if (id === current || nav || jump) return;
+		// A space made since this page loaded isn't in the store: just open it.
+		if (!store[id]) return void goto(`/?space=${id}`);
+		cancelAnimationFrame(settling);
+		syncBack();
+		void saveView();
+		const from = current;
+		const t0 = performance.now();
+		jump = { from, to: id, t: 0 };
+		const frame = (now: number) => {
+			if (!jump) return;
+			jump.t = Math.min(1, (now - t0) / JUMP_MS);
+			if (jump.t < 1) settling = requestAnimationFrame(frame);
+			else {
+				jump = null;
+				switchTo(id);
+			}
+		};
+		settling = requestAnimationFrame(frame);
+	}
+
 	const scene = $derived.by(() => {
+		if (jump) return { A: jump.from, B: jump.to, s: ease(jump.t) };
 		if (!nav || order.length < 2) return null;
 		const a = Math.floor(nav.pos);
 		return { A: order[mod(a, order.length)], B: order[mod(a + 1, order.length)], s: ease(nav.pos - a) };
@@ -1517,6 +1569,8 @@
 			return select([id, ...linked], false);
 		}
 		const item = itemById.get(id);
+		// A space's card goes to that space, blending over to it.
+		if (item?.kind === 'space' && item.space_id) return jumpTo(item.space_id);
 		void goto(item?.kind === 'folder' ? `/?view=grid&dir=${encodeURIComponent(folderPathOf(item))}` : `/item/${cardEl.dataset.card}/`);
 	}
 
@@ -1768,7 +1822,7 @@
 
 	{#if tool === 'folder'}
 		<div class="panel" data-ui>
-			<FolderPicker items={allItems} {dirs} {inSpace} ontoggle={toggleItem} onaddall={addItems} onfolder={toggleFolder} />
+			<FolderPicker items={allItems} {dirs} self={info.itemId} {inSpace} ontoggle={toggleItem} onaddall={addItems} onfolder={toggleFolder} />
 		</div>
 	{:else if !placed.length}
 		<p class="hint" data-ui>
@@ -1874,7 +1928,11 @@
 		{#if detailsOpen}
 			<SpaceDetails
 				name={info.name}
-				tags={info.tags}
+				tags={ownTags}
+				fixed={info.fileTags}
+				editable={info.editable}
+				description={info.description}
+				itemHref="/item/{info.itemId}/"
 				suggestions={tagSuggestions}
 				summary={summary}
 				onrename={rename}

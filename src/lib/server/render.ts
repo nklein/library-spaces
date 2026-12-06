@@ -53,6 +53,9 @@ export interface Rendered {
 	front?: { key: string; value: string }[];
 }
 
+/** Markdown from your own files (trusted) as HTML. */
+export const renderMarkdown = async (md: string) => (md.trim() ? await marked.parse(md) : '');
+
 /** Server-side rendering for the detail view. Markdown is trusted: it comes from your own files. */
 export async function renderItem(item: Item): Promise<Rendered> {
 	switch (item.kind) {
@@ -63,12 +66,14 @@ export async function renderItem(item: Item): Promise<Rendered> {
 				math: renderLatexMath(item.content),
 				html: await highlight(item.content, langFor(item.file_path ?? item.source ?? 'x.tex'))
 			};
+		case 'space':
 		case 'markdown': {
 			// Front matter isn't Markdown: it's shown as a table of fields, above the body.
 			const fm = parseFrontMatter(item.content);
 			if (!fm) return { html: await marked.parse(item.content) };
 			const front = Object.entries(fm.data)
-				.filter(([k, v]) => k !== 'title' && k !== 'cover' && frontText(v))
+				// A space's slug is the app's: not shown.
+				.filter(([k, v]) => k !== 'title' && k !== 'cover' && !(item.kind === 'space' && k === 'space') && frontText(v))
 				.map(([key, v]) => ({ key, value: frontText(v) }));
 			return { html: await marked.parse(fm.body), front };
 		}
