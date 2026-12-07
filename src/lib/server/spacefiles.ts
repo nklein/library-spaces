@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { Item, Tree } from '#lib/types.ts';
 import { db, deleteItem, getItemByPath, itemTags, setItemTags } from './db';
-import { frontText, parseFrontMatter } from './frontmatter';
+import { frontText, parseFrontMatter, yamlScalar } from './frontmatter';
 import { locateFileSync, paths, within } from './paths';
 
 /**
@@ -50,25 +50,23 @@ export function freeSlug(base: string): string {
 	}
 }
 
-/** A value as YAML front matter writes it: quoted if plain text would read differently. */
-const yamlValue = (v: string) => (/^[^\s"'[{>|&*!%@`#-][^:#]*$/.test(v) && v === v.trim() ? v : JSON.stringify(v));
-
 /**
- * `text` with its front matter's `key` set to `value`: the line replaced, or added at the end of
- * the front matter (made if there's none). Only for single-line values such as the title and slug.
+ * `text` with its front matter's `key` set to `value`: the field replaced (with any lines that
+ * continue it, such as a `>` block), or added at the end of the front matter (made if there's
+ * none). The rest of the file is left as it is. Only for one-line values such as the title and slug.
  */
 export function setFrontField(text: string, key: string, value: string): string {
-	const line = `${key}: ${yamlValue(value)}`;
+	const line = `${key}: ${yamlScalar(value)}`;
 	const m = text.match(/^(﻿?---[ \t]*\r?\n)([\s\S]*?\r?\n)?((?:---|\.\.\.)[ \t]*(?:\r?\n|$))/);
 	if (!m) return `---\n${line}\n---\n${text}`;
 	const body = m[2] ?? '';
-	const at = new RegExp(`^${key}[ \\t]*:.*$`, 'm');
+	const at = new RegExp(`^${key}[ \\t]*:.*(?:\\r?\\n[ \\t]+.*)*$`, 'm');
 	const front = at.test(body) ? body.replace(at, line) : `${body}${line}\n`;
 	return m[1] + front + m[3] + text.slice(m[0].length);
 }
 
 /** A new space's file. */
-const newSpaceText = (title: string, slug: string) => `---\ntitle: ${yamlValue(title)}\nspace: ${slug}\n---\n`;
+const newSpaceText = (title: string, slug: string) => `---\ntitle: ${yamlScalar(title)}\nspace: ${slug}\n---\n`;
 
 /**
  * Write a new .space file in `folder` of data/managed (made if need be), named after its slug,

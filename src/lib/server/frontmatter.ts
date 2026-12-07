@@ -1,5 +1,7 @@
+import { parseDocument, stringify } from 'yaml';
+
 /**
- * YAML front matter at the top of a Markdown file:
+ * YAML front matter at the top of a Markdown, .link, or .space file:
  *
  *     ---
  *     title: The Left Hand of Darkness
@@ -7,8 +9,9 @@
  *     cover: images/9780441478125.jpg
  *     ---
  *
- * Only the simple YAML front matter uses is understood (no dependency for it): `key: value`,
- * quoted values, `[a, b]` lists and `- item` lists under a key. Anything else is skipped.
+ * Read with a real YAML parser, but with YAML's "failsafe" schema: every value is text, as it's
+ * written (an ISBN like 0441478123 isn't made a number, losing its leading zero; `no` stays "no").
+ * Each field is a line of text or, for a list, several. Nested fields are shown on one line.
  * `title` names the item (instead of its file name) and `cover` is an image for its card.
  */
 
@@ -18,47 +21,61 @@ export interface FrontMatter {
 	data: Record<string, FrontValue>;
 	/** The text after the front matter. */
 	body: string;
+	/** Why the front matter isn't valid YAML, if it isn't: then it was read line by line. */
+	error?: string;
 }
 
-const unquote = (s: string) => {
-	s = s.trim();
-	// YAML: double quotes take backslash escapes; in single quotes, '' is a quote.
-	if (s.length > 1 && s.startsWith('"') && s.endsWith('"'))
-		return s.slice(1, -1).replace(/\\(.)/g, (_m, c) => ({ n: '\n', t: '\t' })[c as 'n' | 't'] ?? c);
-	if (s.length > 1 && s.startsWith("'") && s.endsWith("'")) return s.slice(1, -1).replace(/''/g, "'");
-	return s;
-};
-
-/** `[a, "b, c", d]` as a list. */
-function inlineList(s: string): string[] {
-	const out: string[] = [];
-	let cur = '';
-	let quote = '';
-	for (const ch of s.slice(1, -1)) {
-		if (quote) {
-			if (ch === quote) quote = '';
-			cur += ch;
-		} else if (ch === '"' || ch === "'") {
-			quote = ch;
-			cur += ch;
-		} else if (ch === ',') {
-			out.push(unquote(cur));
-			cur = '';
-		} else cur += ch;
-	}
-	if (cur.trim()) out.push(unquote(cur));
-	return out.filter((v) => v !== '');
+/** A value, however nested, as one line of text. */
+function flat(v: unknown): string {
+	if (v === null || v === undefined) return '';
+	if (Array.isArray(v)) return v.map(flat).filter(Boolean).join(', ');
+	if (typeof v === 'object')
+		return Object.entries(v)
+			.map(([k, x]) => `${k}: ${flat(x)}`)
+			.join('; ');
+	return String(v).trimEnd(); // a `|` or `>` block ends with a newline
 }
 
 /** The front matter of `text`, or null if it doesn't start with a `---` block. */
 export function parseFrontMatter(text: string): FrontMatter | null {
-	const m = text.match(/^﻿?---[ \t]*\r?\n([\s\S]*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/);
+	const m = text.match(/^\uFEFF?---[ \t]*\r?\n(?:([\s\S]*?)\r?\n)?(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/);
 	if (!m) return null;
+	const body = text.slice(m[0].length);
+	// A repeated key is taken at its last value rather than refused: files are often edited by hand.
+	const doc = parseDocument(m[1] ?? '', { schema: 'failsafe', uniqueKeys: false, prettyErrors: false });
+	if (doc.errors.length) {
+		const e = doc.errors[0];
+		// Line numbers count from the first line inside the block, so the opening --- is line 1.
+		const line = e.linePos?.[0].line;
+		return { data: readLines(m[1] ?? ''), body, error: `${e.message.split('\n')[0]}${line ? ` (line ${line + 1})` : ''}` };
+	}
+	const js: unknown = doc.toJS({ maxAliasCount: 100 });
+	if (js === null || js === undefined) return { data: {}, body };
+	if (typeof js !== 'object' || Array.isArray(js))
+		return { data: readLines(m[1] ?? ''), body, error: 'It isn’t a list of fields (`key: value` lines).' };
+	const data: Record<string, FrontValue> = {};
+	for (const [key, v] of Object.entries(js)) data[key] = Array.isArray(v) ? v.map(flat).filter(Boolean) : flat(v);
+	return { data, body };
+}
+
+/**
+ * Front matter that isn't valid YAML (say, `title: [Dev] Site`, which YAML reads as a list and
+ * then trips over), read as the library read all front matter before: `key: value` lines, quoted
+ * values, `[a, b]` lists, and `- item` lists under a key. Better than losing the title.
+ */
+function readLines(block: string): Record<string, FrontValue> {
+	const unquote = (s: string) => {
+		s = s.trim();
+		if (s.length > 1 && s.startsWith('"') && s.endsWith('"'))
+			return s.slice(1, -1).replace(/\\(.)/g, (_m, c) => ({ n: '\n', t: '\t' })[c as 'n' | 't'] ?? c);
+		if (s.length > 1 && s.startsWith("'") && s.endsWith("'")) return s.slice(1, -1).replace(/''/g, "'");
+		return s;
+	};
 	const data: Record<string, FrontValue> = {};
 	let listKey: string | null = null;
-	for (const line of m[1].split(/\r?\n/)) {
+	for (const line of block.split(/\r?\n/)) {
 		if (!line.trim() || line.trim().startsWith('#')) continue;
-		const item = line.match(/^\s+-\s+(.*)$/) ?? line.match(/^-\s+(.*)$/);
+		const item = line.match(/^\s*-\s+(.*)$/);
 		if (item && listKey) {
 			(data[listKey] as string[]).push(unquote(item[1]));
 			continue;
@@ -69,13 +86,25 @@ export function parseFrontMatter(text: string): FrontMatter | null {
 		const value = raw.trim();
 		if (!value) {
 			data[key] = [];
-			listKey = key; // a "- item" list may follow
+			listKey = key;
 		} else {
-			data[key] = value.startsWith('[') && value.endsWith(']') ? inlineList(value) : unquote(value);
+			data[key] =
+				value.startsWith('[') && value.endsWith(']')
+					? value.slice(1, -1).split(',').map(unquote).filter(Boolean)
+					: unquote(value);
 			listKey = null;
 		}
 	}
-	return { data, body: text.slice(m[0].length) };
+	return data;
+}
+
+/**
+ * A value as front matter writes it: plain if YAML reads that back as the same text, otherwise
+ * quoted. Always one line.
+ */
+export function yamlScalar(value: string): string {
+	const out = stringify(value, { lineWidth: 0 }).trimEnd();
+	return out.includes('\n') ? JSON.stringify(value) : out;
 }
 
 /** A front matter value as one line of text. */

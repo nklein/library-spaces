@@ -5,6 +5,7 @@ import { allItemTags, getItem, itemTags, setItemTags, softRemoveItem } from '#li
 import { itemSpaces, listSpaces, setItemSpaces, spaceLabels } from '#lib/server/spaces.ts';
 import { cleanTags } from '#lib/tags.ts';
 import { readItemFile } from '#lib/server/ingest.ts';
+import { parseFrontMatter } from '#lib/server/frontmatter.ts';
 import { locateFile, shownPath } from '#lib/server/paths.ts';
 import { editableText, reindexItem, saveEditedFile } from '#lib/server/sync.ts';
 import { highlight, renderItem } from '#lib/server/render.ts';
@@ -55,6 +56,8 @@ export const load: PageServerLoad = async ({ params, url }) => {
 	if (item.kind === 'folder') redirect(303, `/?view=grid&dir=${encodeURIComponent(folderPathOf(item))}`);
 	let file: { status: FileStatus; location: string } | null = null;
 	let svgSource: string | null = null;
+	/** Why the file's front matter isn't valid YAML, if it isn't (it's then read line by line). */
+	let frontError: string | null = null;
 	if (item.file_path) {
 		const found = await locateFile(item);
 		// A file the library can't read isn't read here either (it may be a video of several GiB).
@@ -67,6 +70,8 @@ export const load: PageServerLoad = async ({ params, url }) => {
 		// Text files are shown as they are now; images keep their indexed description, PDFs their
 		// extracted text, links their page's text.
 		if (item.kind !== 'image' && item.kind !== 'pdf' && item.kind !== 'link') item.content = read?.text ?? '';
+		if (read && (item.kind === 'markdown' || item.kind === 'space' || item.kind === 'link'))
+			frontError = parseFrontMatter(read.text)?.error ?? null;
 		// SVGs can be shown as an image or as their (highlighted) source.
 		else if (item.file_path.toLowerCase().endsWith('.svg') && read) svgSource = await highlight(read.text, 'xml');
 	}
@@ -86,6 +91,7 @@ export const load: PageServerLoad = async ({ params, url }) => {
 		} : null,
 		rendered: await renderItem(item),
 		svgSource,
+		frontError,
 		fileStatus: file?.status ?? null,
 		file,
 		// The file's text, if it can be edited here (a smallish text file in data/managed).

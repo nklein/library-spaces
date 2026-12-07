@@ -1,5 +1,5 @@
 import { cleanTags } from '#lib/tags.ts';
-import { coverPath, frontText, parseFrontMatter } from './frontmatter';
+import { coverPath, frontText, parseFrontMatter, yamlScalar } from './frontmatter';
 
 /**
  * Links are `.link` files: front matter like a Markdown file's, then the URL.
@@ -40,13 +40,9 @@ export function parseLinkFile(text: string): LinkFile | null {
 	};
 }
 
-/** A YAML value: plain if that reads back the same, otherwise double-quoted (JSON is valid YAML). */
-const yamlValue = (s: string) =>
-	/^[^\s'"[\]{}#&*!|>%@`,?:-]/.test(s) && !/:\s|\s#|:$|\s$/.test(s) ? s : JSON.stringify(s);
-
 /** The text of a .link file. */
 export function linkFileText(url: string, { title, cover }: { title?: string; cover?: string | null }): string {
-	const fields = [title && `title: ${yamlValue(title)}`, cover && `cover: ${yamlValue(cover)}`].filter(Boolean);
+	const fields = [title && `title: ${yamlScalar(title)}`, cover && `cover: ${yamlScalar(cover)}`].filter(Boolean);
 	return `${fields.length ? `---\n${fields.join('\n')}\n---\n` : ''}${url}\n`;
 }
 

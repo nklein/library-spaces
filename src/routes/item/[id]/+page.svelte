@@ -238,6 +238,13 @@
 		{:else if data.fileStatus === 'missing'}
 			<p class="notice small error">The file is no longer at <code>{data.file?.location}</code>.</p>
 		{/if}
+		{#if data.frontError}
+			<p class="notice small">
+				The file's front matter isn't valid YAML ({data.frontError}), so it was read line by line, as
+				<code>key: value</code> lines. Quoting a value that starts with <code>[</code>, <code>{'{'}</code>,
+				or another YAML character usually fixes it.
+			</p>
+		{/if}
 		{#if data.page && !item.unindexed && !item.removed_at}
 			<form
 				method="POST"

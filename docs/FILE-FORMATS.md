@@ -31,8 +31,11 @@ author: Flannery O'Connor
 ---
 ```
 
-Only simple YAML is read: `key: value`, quoted values, and lists, as `[a, b]` or as `- item`
-lines.
+Values are read as text, as they're written: `isbn: 0441478123` keeps its leading zero, and
+`done: no` is the word "no". A list (`[a, b]`, or `- item` lines) is a list of values; fields
+nested under a field are shown on one line. Front matter that isn't valid YAML (say,
+`title: [Dev] Site`, which YAML reads as the start of a list) is read line by line instead, as
+`key: value` lines, and its item page says so: quoting the value fixes it.
 
 The following fields mean something to the library:
 
