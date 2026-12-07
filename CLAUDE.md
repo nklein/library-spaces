@@ -1,8 +1,8 @@
 # Library-Spaces
 
 A local library of files, links and notes with retrieval-augmented search and answers (Ollama),
-plus "spaces": infinite canvases for arranging cards. Behaviour is documented in `README.md`; this
-file is for working on the code.
+plus "spaces": infinite canvases for arranging cards. Behaviour is documented in `docs/` (start from
+`README.md`); this file is for working on the code. Keep `docs/` up to date with changes.
 
 ## Commands
 

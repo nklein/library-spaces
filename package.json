@@ -2,6 +2,7 @@
 	"name": "library-spaces",
 	"version": "0.0.1",
 	"private": true,
+	"license": "Unlicense",
 	"type": "module",
 	"imports": {
 		"#lib": "./src/lib/index.js",
@@ -15,6 +16,7 @@
 		"prepare": "svelte-kit sync || echo ''",
 		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
 		"check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
+		"tool:fetch-models": "node tools/fetch-models.mjs",
 		"tool:storygraph": "node tools/storygraph.mjs data/managed/books/storygraph",
 		"tool:pick-covers": "node tools/pick-covers.mjs data/managed/books/storygraph data/managed/books/cover-art",
 		"tool:overleaf": "node tools/overleaf.mjs data/managed/overleaf"

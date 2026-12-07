@@ -1,0 +1,56 @@
+# Searching
+
+The Search page (`/search`) finds passages in your library that match a question, and Ask
+answers the question from them.
+
+## When you aren't finding it
+
+- **Describe it in your own words.** A question doesn't need the document's exact words, but the
+  words it would probably use help.
+- **Quote exact words.** Put a word or name in quotes or backticks (`"kissing number"`,
+  `` `queueMail` ``) to find passages that contain it. Words written like code (`queueMail`,
+  `email-replaced`, `utf8`) are looked for exactly even without quotes. Exact words need at least
+  three letters.
+- **Name a file extension** (`.ts`, `.tex`) to look for those exact words only in files of that
+  kind.
+- **Check what the answer was given.** Ask answers only from the passages listed with it. If the
+  passage you wanted isn't among them, the answer can't use it: reword the question, or quote a
+  word from that passage.
+- **Browse instead.** If you know where it is or how it's tagged, the Library's folders and tag
+  filters will find it more surely than a question. Tags aren't searched.
+- **Check that it's indexed.** If something never turns up, it may have nothing indexed: see
+  [below](#whats-indexed).
+
+## What's indexed
+
+| Kind | Extensions | What's indexed |
+| --- | --- | --- |
+| Markdown | `.md`, `.markdown` | the file, front matter included |
+| Link | `.link` | the text of the page it links to |
+| Space | `.space` | the file, front matter included |
+| LaTeX | `.tex`, `.sty`, `.bib` | the file |
+| Code | `.js`, `.py`, `.json`, and many more | the file |
+| Image | `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.svg` | a description written by the chat model, including any text the image shows |
+| PDF | `.pdf` | the PDF's text |
+| Text | anything else | the file, if it's text |
+
+What each kind is and how it's shown is in [FILE-FORMATS.md](FILE-FORMATS.md).
+
+Some things have nothing indexed, or not what you might expect:
+
+- **Scanned PDFs** have no text to index: there's no OCR.
+- **Images** have nothing indexed if the chat model doesn't accept images (see
+  [AI-MODELS.md](AI-MODELS.md#the-chat-model-chat_model)).
+- **A link's page** is indexed as it was when the link was saved. Re-index on its item page
+  fetches it again. A page that couldn't be fetched (it needs a password, or the site was down)
+  has nothing indexed; its card says why.
+- **A link's tags and other front matter fields** aren't searched.
+- **Files left out by the index rules** aren't indexed, nor are items removed from the library
+  (see [DETAILS.md](DETAILS.md#index-rules)).
+- **Files inside symlinked folders** are only looked at again when you touch the link (see
+  [STARTUP-AND-MONITORING.md](STARTUP-AND-MONITORING.md#symlinked-folders)).
+- **Files that failed** to index, say because the model server was down, have nothing indexed
+  until they're retried. The Controls page lists them, with Retry all (see
+  [STARTUP-AND-MONITORING.md](STARTUP-AND-MONITORING.md#when-indexing-fails)).
+- **A file changed since it was indexed** still shows its passages, marked as possibly off,
+  until it's indexed again.

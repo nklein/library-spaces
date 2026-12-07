@@ -4,7 +4,7 @@
 #   docker compose up -d                    # models elsewhere: set OLLAMA_HOST or CHAT_*/EMBED_* in .env
 #   docker compose run --rm --no-deps ollama-models   # fetch the models into the Ollama at OLLAMA_HOST
 #
-# Settings come from .env (see README.md, Configuration).
+# Settings come from .env (see docs/ENVIRONMENT.md).
 
 services:
   app:

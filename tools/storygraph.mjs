@@ -8,7 +8,7 @@
  * Each book becomes <out-dir>/<folder>/<title-slug>-<isbn>.md: front matter (title, authors, isbn,
  * status, dates, rating, tags, cover, …) and the review, if any, as the body. Every book is
  * tagged `storygraph` and `book`, besides the tags it has on StoryGraph. The library reads
- * `title` and `cover` (see README, "Front matter"); everything else is indexed and shown.
+ * `title` and `cover` (see docs/FILE-FORMATS.md, "Front matter"); everything else is indexed and shown.
  *
  * Folders are by status and month: read/<year>/<month> by the most recent reading (read/undated/…
  * by date added when there is none), did-not-finish and currently-reading by the latest reading

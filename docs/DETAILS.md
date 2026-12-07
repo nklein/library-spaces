@@ -1,0 +1,247 @@
+# How it works, in detail
+
+## In brief
+
+Library-Spaces shows the files in two folders as one library. It indexes them, so you can search
+them and ask questions about them, and lets you tag them and arrange them on spaces.
+
+- **The Library** (`/`) browses everything by folder (in a Grid, a List, or By type) and filters
+  by type and by tags. The "+ Add here" menu adds uploads, notes, links, folders, and spaces.
+- **Item pages** show one file, with its tags and the spaces it's on.
+- **Spaces** are canvases of cards with arrows between them. Spaces are connected: a dial moves
+  between them, and a space can be a card on another.
+- **Search & ask** (`/search`) finds passages by meaning and by exact words and answers
+  questions from them.
+- **Controls** (`/controls`) shows what indexing is doing and holds the index rules and what's
+  been removed.
+- **⌘Z** undoes the last change.
+
+The sections below go through each of these. For the files the library reads, see
+[FILE-FORMATS.md](FILE-FORMATS.md); for what happens when files change,
+[STARTUP-AND-MONITORING.md](STARTUP-AND-MONITORING.md).
+
+## Two trees
+
+The library's files are in two folders, shown merged as one tree (a folder can hold things from
+both):
+
+- **`data/managed/`** holds the library's own files and folders. The library writes into it
+  (uploads, notes, links, and spaces) and deletes from it when asked.
+- **`data/unmanaged/`** holds symlinks to folders and files elsewhere (say, other repositories),
+  at whatever paths you like. The library never writes to it or deletes anything in it.
+
+The same path in both is two items. What else is in `data/` is in
+[BACKUPS.md](BACKUPS.md#whats-in-the-data-folder).
+
+## Library
+
+The Library page (`/`) has Grid, List, and By type views, filterable by type.
+
+- **Folders:** all three browse by folder. Everything appears in the folder its file is in.
+  Folders are directories in either tree, shown even when empty (unless an index rule leaves
+  them out).
+- **The Folders switch** turns browsing by folder off, to show everything at and below the
+  current folder, after the current folder's subfolders (still there to go further down).
+- **Order:** everything is listed by title, A–Z, with numbers by value, ignoring a leading "The",
+  "A", or "An" ("The Complete Stories" goes under C).
+- **Missing files:** items whose files can't be found (say, a linked folder was removed) are
+  hidden and not counted, but they stay on their spaces and come back when the files do.
+- **The address** keeps the view, folder, Folders switch, and tag filter, so bookmarks keep them.
+  The Library link goes back to the Library page you were last on.
+
+### Adding
+
+The "+ Add here" menu by the breadcrumbs adds to the folder you're in:
+
+- **Upload files…** saves files in that folder of `data/managed/` (replacing a file of the same
+  name there, which keeps its item) and indexes them like anything put there by hand.
+- **Note…** asks for a name and the note's Markdown and saves it there as a `.md` file (named
+  after its first line if left unnamed and numbered if the name is taken).
+- **Link…** asks for a URL and writes a [`.link` file](FILE-FORMATS.md#link-files).
+- **Folder…** makes a folder in `data/managed/`.
+- **Space…** makes an empty [space](#spaces) there and opens it.
+
+### Removing a folder
+
+"Remove folder" removes a folder and everything in it, like
+["Remove from library"](#removing-items), and the Controls page lists it as one entry, to
+Restore, Delete (which also deletes the folder in `data/managed/`), or Forget (for folders with
+anything in `data/unmanaged/`: what's in `data/managed/` is deleted, and nothing else is
+touched).
+
+## Item pages
+
+An item's page (`/item/<id>/`) shows its file as it is now, in a way that suits its kind (see
+[FILE-FORMATS.md](FILE-FORMATS.md)).
+
+- **Breadcrumbs** go back to the Library view it was opened from: Grid, List, or By type, Folders
+  on or off, and its tag filter. Opened from elsewhere, they go back to the last one viewed.
+- **Re-index** indexes it again (for a link, it fetches its page again).
+- **Edit**, for text files in `data/managed/`, edits the file in place (see
+  [FILE-FORMATS.md](FILE-FORMATS.md#editing-files)).
+- **Tags** and **Spaces** rows: see [Tags](#tags) and
+  [Spaces on an item page](#spaces-on-an-item-page).
+- **Remove from library**: see [Removing items](#removing-items).
+
+## Tags
+
+Every item can have tags, shown and edited on its item page (not on cards, to keep them small).
+
+- **Tags from front matter** count too. They're outlined and only change in the file (see
+  [FILE-FORMATS.md](FILE-FORMATS.md#front-matter)).
+- **Clicking a tag** opens the Grid of the item's folder, showing what has it, there and below.
+  The breadcrumbs widen it.
+- **Filtering:** Grid, List, and By type filter by tags ("Filter by tag…", then "And tag…" to
+  narrow). They list the subfolders that have matches (with how many) and then every match at and
+  below the folder. The 📁 panel on a space does the same, and there ⌘A adds everything it shows
+  (say, everything with the chosen tags) to the space.
+
+## Spaces
+
+Spaces are infinite canvases of cards, one shown at a time. Cards can be any items, folders, or
+other spaces, and arrows connect them. A dial on the right edge moves between spaces, blending
+from one into the next.
+
+- **Each space is an item**, described by a [`.space` file](FILE-FORMATS.md#space-files): its
+  name, tags, cover, and description.
+- **Its address** is its slug: `/?space=shortwave-design`. The Spaces button opens the space last
+  viewed.
+- **In the Library**, spaces are listed like any item ("space" in the type filters), and clicking
+  one opens it.
+- **On other spaces:** the 📁 panel puts a space on another space as a card (not on itself), and
+  double-clicking that card blends over to it.
+- **The details panel** shows the description. Renaming there renames the space (not its file).
+  Tags from the front matter are outlined and only change in the file. "Edit description…" opens
+  the space's item page, with its file's editor, tags, spaces, and "Remove from library" (which
+  hides the space, restorably, like any item; so does deleting its file).
+- **Where new spaces' files go:** in the folder they're made in ("+ Add here → Space…"), beside
+  the item when made from an item page's Spaces row, beside the original for "Duplicate space",
+  and in `data/managed/spaces/` otherwise.
+
+### Cards
+
+- **The 📁 panel** puts items, folders, and spaces on the space as cards, browsing by folder and
+  filtering by tag like the Library.
+- **Double-click** a card to open it (a folder's card opens the folder). Shift-double-click
+  selects it and every card its arrows lead to or come from, in place of the selection.
+- **Delete** (and ⌘X) take only the selected cards that are shown off the space: a card whose file
+  is missing stays.
+
+### Copy and paste between spaces
+
+⌘C copies the selected cards with their layout and the arrows between them (⌘X does too, then
+takes them off the space). ⌘V puts them back where they were and selects them.
+
+On another space, they keep those places if nothing's there and they're near that space's cards;
+otherwise they go near the middle of the view, clear of the cards there. Cards already on that
+space stay where they are, though arrows to them are added. Pasting anywhere else gives the
+cards' titles and links as text.
+
+### Spaces on an item page
+
+The spaces an item is on are listed under its tags, each linking to its space.
+
+- **Typing** offers the other spaces; a name that's no space's makes a new one.
+- **A card put on a space this way** goes in the free spot nearest the middle of the space's view
+  (the one you'd see going there now), on top, and that space becomes the one the Spaces button
+  opens.
+- **×** takes it off that space, with its arrows there (asking first if it has any).
+- Spaces with the same name are told apart by number: "Home (#3)".
+
+## Search and ask
+
+The Search page (`/search`) finds passages two ways at once:
+
+- **By meaning:** passages close in meaning to the question, whatever words they use (see
+  [AI-MODELS.md](AI-MODELS.md#the-embedding-model-embed_model)).
+- **By exact words:** terms in the question that are `backticked`, "quoted", or shaped like
+  identifiers (`queueMail`, `email-replaced`) are looked up word for word. The matching lines
+  come back with line numbers and a little context. A backticked extension, like `.ts`, limits
+  those to such files.
+
+If a file has changed since it was indexed, its excerpts are marked as possibly off until it's
+indexed again.
+
+**Asking** sends the best of both to the chat model ([AI-MODELS.md](AI-MODELS.md#the-chat-model-chat_model)),
+and the answer appears as it's written, with citations (PDFs are cited by page). Stop cancels the
+answer, and a new question cancels any unfinished one, since Ollama answers one question at a
+time.
+
+## Removing items
+
+"Remove from library" takes the item out of the library but keeps it, with its places on
+spaces, its arrows, and its folder. Its file stays where it is. (It works by adding an exclude
+[index rule](#index-rules) for the file.)
+
+The Controls page lists removed items:
+
+- **Restore** brings it back as it was. Deleting its index rule by hand restores it too.
+- **Delete** drops a removed item for good (with its places on spaces), along with its file and
+  rule.
+- **Forget**, for files in `data/unmanaged/` (which are never deleted), drops the item but keeps
+  the rule (with a "Forgotten" comment), so the file stays left out but leaves the list.
+
+## Index rules
+
+Index rules decide what gets indexed. Edit them on the Controls page or edit
+`data/index-rules.txt` directly. One rule per line, `include|exclude name|regex <pattern>`:
+
+- **`name`** matches a file or folder name exactly, at any depth (`exclude name node_modules`).
+- **`regex`** is a JavaScript regular expression tested against the path (the same in either
+  tree); folder paths end with `/` (`exclude regex ^library-app/build/$`).
+- **Later lines win**; unmatched paths are included. Excluded folders are never looked inside.
+- **The defaults** leave out hidden files and folders (`.git/`, `.env`, and the like),
+  `node_modules`, backups (`~` and `.bak`), and LaTeX build leftovers. The app's own data folder
+  is never indexed.
+- **When the rules change**, newly excluded items are taken out of the index, and newly included
+  files are indexed (see [STARTUP-AND-MONITORING.md](STARTUP-AND-MONITORING.md#when-files-change)).
+
+The Controls page can check rules before saving them: errors by line, what would be removed, and
+why a given path is included or excluded.
+
+## Controls
+
+The Controls page (`/controls`) has:
+
+- what indexing is doing;
+- files waiting for the model server, with Retry all (see
+  [STARTUP-AND-MONITORING.md](STARTUP-AND-MONITORING.md#when-indexing-fails));
+- the [index rules](#index-rules);
+- what was [removed from the library](#removing-items).
+
+## Undo
+
+⌘Z takes back the last change, one level deep, in the tab it was made in, and only on the page
+it was made on. Going to another page or space lets go of it, even if you come back (reloading
+keeps it). ⌘Z in a text field with text in it undoes the typing instead; in an empty one (a tag
+box just after adding a tag), it's the page's undo.
+
+What it undoes:
+
+- **Moving cards.** Moving the same cards again (without leaving the space in between) counts as
+  one move, so ⌘Z puts them back where they were before both. Bringing a card to the front by
+  clicking it isn't undone.
+- **Delete (or ⌘X) of cards and arrows.** The cards come back where they were, with their arrows
+  (⌘X's cards stay on the clipboard). Cards whose items have been removed from the library since
+  aren't put back or moved back, and the note says how many.
+- **The 📁 panel.** Everything it puts on or takes off, from opening it to closing it, is one
+  change: ⌘Z (with the panel open or after) takes the space back to the cards it had when the
+  panel opened, those taken off coming back where they were, with their arrows. With the panel
+  open, ⌘V does nothing.
+- **Tags**, on a space (in its details) or an item page. A run of tag changes, with nothing else
+  undoable between, is undone together, back to the tags before it.
+- **An item page's Spaces row.** A run of changes is undone together: ⌘Z puts the item back on the
+  spaces it was on, where it was, with its arrows there, takes it off the others, and removes any
+  space the run made, if nothing else has been put on it since.
+- **Remove from library**, on an item page, is undone from the page it goes to (it says so): ⌘Z
+  there brings the item back with its places on spaces and opens it. If it's been deleted for
+  good or its file has gone, it says so instead, and nothing changes.
+- **Remove folder** is undone the same way, from the folder above it: ⌘Z brings the folder back
+  with everything in it and opens it again. If the folder has been deleted for good or has gone
+  from disk, it says so and nothing changes; items whose files have gone stay removed, and it
+  names them.
+
+## Extending it
+
+How it's built (storage, indexing, search, and where the code is) is in
+[DETAILS-IMPLEMENTATION.md](DETAILS-IMPLEMENTATION.md).
