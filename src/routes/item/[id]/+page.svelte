@@ -144,6 +144,9 @@
 		return `/?${p}`;
 	}
 
+	/** A message as a sentence: most already end with a full stop. */
+	const sentence = (m: string) => (/[.!?)]$/.test(m) ? m : `${m}.`);
+
 	/** Whether this page was reached from another page of the app (so Back returns there). */
 	let cameFromApp = $state(false);
 	afterNavigate(({ from }) => {
@@ -277,7 +280,7 @@
 					};
 				}}
 			>
-				{#if !item.indexed_at}Not indexed: {item.index_error}.{:else}Re-indexing failed: {item.index_error}. The text
+				{#if !item.indexed_at}Not indexed: {sentence(item.index_error)}{:else}Re-indexing failed: {sentence(item.index_error)} The text
 					indexed before is kept.{/if}
 				<button class="secondary" disabled={refetching}>{refetching ? 'Trying…' : 'Retry'}</button>
 			</form>
@@ -413,6 +416,8 @@
 			<p class="pre">{item.content}</p>
 		</details>
 	{/if}
+{:else if item.kind === 'file'}
+	<p><a href="/files/{item.id}" target="_blank" rel="noopener">Open the file</a> (the library can't read it, so it isn't indexed).</p>
 {:else if item.content}
 	<article class="card pre">{item.content}</article>
 {/if}

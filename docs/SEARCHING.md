@@ -33,12 +33,14 @@ answers the question from them.
 | Image | `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.svg` | a description written by the chat model, including any text the image shows |
 | PDF | `.pdf` | the PDF's text |
 | Text | anything else | the file, if it's text |
+| File | anything that can't be read: binary, not UTF-8, or over 1 GiB | nothing; it's in the library, to tag and put on spaces |
 
 What each kind is and how it's shown is in [FILE-FORMATS.md](FILE-FORMATS.md).
 
 Some things have nothing indexed, or not what you might expect:
 
 - **Scanned PDFs** have no text to index: there's no OCR.
+- **Empty files** have nothing to index, but are in the library like any other.
 - **Images** have nothing indexed if the chat model doesn't accept images (see
   [AI-MODELS.md](AI-MODELS.md#the-chat-model-chat_model)).
 - **A link's page** is indexed as it was when the link was saved. Re-index on its item page

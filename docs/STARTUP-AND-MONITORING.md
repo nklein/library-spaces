@@ -70,8 +70,10 @@ in `data/unmanaged/`.
 
 ## When indexing fails
 
-- **Files that can't be read** (binary, not UTF-8, empty, or a broken link) stay where they are,
-  with a note in `data/failures/`. They're tried again when they change.
+- **Files that can't be read** (binary, not UTF-8, over 1 GiB, or a broken link) stay where they
+  are, with a note in `data/failures/`, and are tried again when they change. They're still in
+  the library, as File cards that say why, so they can be tagged and put on spaces.
+- **Empty files** are in the library like any other, with nothing indexed.
 - **Temporary errors** (Ollama not running, say) are retried every 30 seconds, up to 3 times.
 - **Any other failure** leaves the file in the library, without its text (a file indexed before
   keeps its earlier text). Its item page says why and has a Retry button.

@@ -73,7 +73,10 @@ and `src/lib/components/SpaceView.svelte` for the canvas.
   and a change to an unused slug is adopted. Slugs are only written into files in `data/managed`.
 - **Retries:** temporary errors are retried every 30 seconds, up to 3 attempts. Unreadable files
   get a note at `data/failures/<managed|unmanaged>/<path>.error`, which stops them being tried
-  again until they change.
+  again until they change. Every failure still gets an item (`markIndexFailed`), of kind `file`
+  when the file can't be read at all; at startup, notes left without an item from before are
+  dropped and their files indexed again (`retryFailuresWithoutItems`). Files over 1 GiB
+  (`MAX_READ_BYTES`) aren't read or hashed, so they can't be followed when moved.
 - **Symlinked folders** aren't watched inside. The time each link was last looked inside is kept
   in `meta`; at startup, a linked folder is looked inside only if its link's modification time is
   later.

@@ -1,5 +1,6 @@
 /** Item types, in the order By type lists them. A 'space' item is a .space file: a space's name, tags and description. */
-export const KINDS = ['space', 'link', 'text', 'markdown', 'pdf', 'latex', 'code', 'image'] as const;
+// 'file': a file the library can't read (a video, an archive): shown, and put on spaces, but not indexed.
+export const KINDS = ['space', 'link', 'text', 'markdown', 'pdf', 'latex', 'code', 'image', 'file'] as const;
 /**
  * 'folder' isn't among KINDS (the type filters): a folder item stands for a folder of the library,
  * so it can exist while empty and go on spaces as a card. See folderPathOf in browse.ts.

@@ -13,6 +13,7 @@ A file's kind comes from its extension.
 | Image | `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.svg` |
 | PDF | `.pdf` |
 | Text | anything else |
+| File | anything that can't be read as one of the above: binary, not UTF-8, or over 1 GiB |
 
 What's indexed for each kind, for searching, is in [SEARCHING.md](SEARCHING.md#whats-indexed).
 

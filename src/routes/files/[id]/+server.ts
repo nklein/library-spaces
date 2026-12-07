@@ -1,7 +1,7 @@
 import { error } from '@sveltejs/kit';
 import { getItem } from '#lib/server/db.ts';
 import { locateFile, shownPath } from '#lib/server/paths.ts';
-import { serveFile } from '#lib/server/serve.ts';
+import { serveFile, typeFor } from '#lib/server/serve.ts';
 import { thumbnail } from '#lib/server/thumbs.ts';
 import type { RequestHandler } from './$types';
 
@@ -10,7 +10,7 @@ export const GET: RequestHandler = async ({ params, url, request }) => {
 	const item = getItem(Number(params.id));
 	if (!item?.file_path) error(404, 'No stored file');
 	let path: string;
-	let type = item.mime || 'application/octet-stream';
+	let type = item.mime || typeFor(item.file_path);
 	try {
 		const found = await locateFile(item);
 		if (!found) throw new Error('missing');

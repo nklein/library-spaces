@@ -5,7 +5,7 @@ import type { Item, Tree } from '#lib/types.ts';
 import { config } from './config';
 import { db, deleteItem, ensureVectorTable, getItem, getItemByPath, getMeta, hasVectorTable, setMeta } from './db';
 import {
-	addItem, detectKind, documentPrompt, indexFetchedLink, indexFile, looksBinary, markIndexFailed, readItemFile, sha256,
+	MAX_READ_BYTES, addItem, detectKind, documentPrompt, indexFetchedLink, indexFile, looksBinary, markIndexFailed, readItemFile, sha256,
 	UnsupportedFileError
 } from './ingest';
 import { embed, ModelError } from './models';
@@ -174,9 +174,10 @@ function stamp(itemId: number, st: Stats) {
  */
 async function failedItem(tree: Tree, rel: string, abs: string, e: unknown) {
 	const st = await stat(abs).catch(() => null);
-	const hash = await readFile(abs).then((b) => sha256(new Uint8Array(b)), () => null);
+	const hash =
+		st && st.size <= MAX_READ_BYTES ? await readFile(abs).then((b) => sha256(new Uint8Array(b)), () => null) : null;
 	const id = markIndexFailed(tree, rel, hash, e);
-	if (id !== null && st) stamp(id, st);
+	if (st) stamp(id, st);
 }
 
 /** Index one file: `rel` in `tree`, found at `abs` (possibly through links). */
@@ -232,6 +233,7 @@ async function ingestOne(tree: Tree, rel: string, abs: string): Promise<'ok' | '
  * file is gone. The item follows it (same id, so its cards and arrows stay). True if adopted.
  */
 async function adoptMoved(tree: Tree, rel: string, abs: string, st: Stats): Promise<boolean> {
+	if (st.size > MAX_READ_BYTES) return false; // not read, so not hashed: it can't be followed
 	const hash = sha256(new Uint8Array(await readFile(abs)));
 	const candidates = (
 		db.prepare(`SELECT * FROM items WHERE sha256 = ? AND file_path IS NOT NULL AND removed_at IS NULL`).all(hash) as Item[]
@@ -560,23 +562,22 @@ async function reindexUnhashed() {
 }
 
 /**
- * PDFs used to fail as binary files; now their text is extracted. Their failure notes would stop
- * them being tried again (the files haven't changed), so drop those notes and index the files.
- * Runs at startup; cheap once there are no such notes.
+ * Files that failed without getting an item (as unreadable or empty files once did, and PDFs
+ * before their text was extracted): their failure notes would stop them being tried again, since
+ * the files haven't changed. So drop those notes and index the files again: they get items now,
+ * failed or not. Runs at startup; cheap, as every failure has an item now.
  */
-async function retryPdfFailures() {
+async function retryFailuresWithoutItems() {
 	const notes = (await readdir(paths.failures, { recursive: true }).catch(() => [] as string[])).filter((f) =>
-		f.toLowerCase().endsWith('.pdf.error')
+		f.endsWith('.error')
 	);
 	for (const note of notes) {
 		const [tree, rel] = fromKey(note.slice(0, -'.error'.length).split(sep).join('/'));
-		if (!TREES.includes(tree)) continue;
-		const text = await readFile(join(paths.failures, note), 'utf8').catch(() => '');
-		if (!text.includes('Unsupported binary file type')) continue;
+		if (!TREES.includes(tree) || getItemByPath(tree, rel)) continue;
 		const found = await locateFile({ tree, file_path: rel });
-		if (!found || getItemByPath(tree, rel)) continue;
+		if (!found) continue;
 		await clearFailureNote(tree, rel);
-		console.log(`[files] retrying ${keyOf(tree, rel)}: PDFs are supported now`);
+		console.log(`[files] indexing ${keyOf(tree, rel)} again: it failed without an item`);
 		await ingestOne(tree, rel, found.abs);
 	}
 }
@@ -614,7 +615,7 @@ export function startSync() {
 	serialize(emptyOldInbox).catch((e) => console.error('[files] emptying data/inbox failed:', e));
 	serialize(startupSync).catch((e) => console.error('[files] startup pass failed:', e));
 	serialize(reindexUnhashed).catch((e) => console.error('[files] re-indexing failed:', e));
-	serialize(retryPdfFailures).catch((e) => console.error('[files] retrying PDFs failed:', e));
+	serialize(retryFailuresWithoutItems).catch((e) => console.error('[files] retrying failures failed:', e));
 	// Last, so files changed while the server was stopped are re-indexed (with vectors) first.
 	serialize(async () => startReembedding()).catch((e) => console.error('[embed] re-embedding failed:', e));
 }

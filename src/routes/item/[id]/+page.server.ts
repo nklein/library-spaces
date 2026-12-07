@@ -55,9 +55,11 @@ export const load: PageServerLoad = async ({ params, url }) => {
 	let svgSource: string | null = null;
 	if (item.file_path) {
 		const found = await locateFile(item);
-		const read = found ? await readItemFile(item, item.sha256) : null;
+		// A file the library can't read isn't read here either (it may be a video of several GiB).
+		const unread = item.kind === 'file';
+		const read = found && !unread ? await readItemFile(item, item.sha256) : null;
 		file = {
-			status: read ? (read.current ? 'current' : 'changed') : 'missing',
+			status: unread ? (found ? 'current' : 'missing') : read ? (read.current ? 'current' : 'changed') : 'missing',
 			location: found?.display ?? shownPath(item.tree, item.file_path)
 		};
 		// Text files are shown as they are now; images keep their indexed description, PDFs their

@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { Resvg } from '@resvg/resvg-js';
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { basename, extname } from 'node:path';
 import { promisify } from 'node:util';
 import { checkEmbedModel, db, ensureVectorTable, getItemByPath, hasVectorTable, setItemTags } from './db';
@@ -13,7 +13,17 @@ import { coverPath, frontSnippet, frontText, parseFrontMatter } from './frontmat
 import { fetchUrl, htmlToText, LINK_EXT, parseLinkFile, type Fetched } from './links';
 
 /** A problem with the file itself; retrying won't help, so it goes to data/failures. */
-export class UnsupportedFileError extends Error {}
+/** Files bigger than this aren't read for indexing. */
+export const MAX_READ_BYTES = 2 ** 30;
+
+export class UnsupportedFileError extends Error {
+	/** The kind its item takes, when the file's extension says something it isn't (binary .txt). */
+	kind?: ItemKind;
+	constructor(message: string, kind?: ItemKind) {
+		super(message);
+		this.kind = kind;
+	}
+}
 
 const CODE_EXTS = new Set([
 	'.js', '.mjs', '.ts', '.tsx', '.jsx', '.svelte', '.py', '.rb', '.go', '.rs', '.c', '.h',
@@ -118,9 +128,11 @@ export async function addItem(item: NewItem, replaceId?: number): Promise<number
 	checkEmbedModel();
 	const ranges = chunkRanges(item.content);
 	const texts = ranges.map((r) => item.content.slice(r.start, r.end));
-	const vectors = await embed(texts.map((t) => documentPrompt(item.title, t)));
+	// An empty file has nothing to embed (and the vector table may not exist yet).
+	const vectors = texts.length ? await embed(texts.map((t) => documentPrompt(item.title, t))) : [];
 	const pages = item.paged ? ranges.map((r) => pageAt(item.content, r.start)) : [];
-	ensureVectorTable(vectors[0].length);
+	if (vectors.length) ensureVectorTable(vectors[0].length);
+	const hasVectors = !!db.prepare(`SELECT 1 FROM sqlite_master WHERE name = 'vec_chunks'`).get();
 
 	const fields = [
 		item.kind, item.title, item.source ?? null, item.mime ?? null, item.filePath ?? null,
@@ -131,14 +143,13 @@ export async function addItem(item: NewItem, replaceId?: number): Promise<number
 		`INSERT INTO chunks (item_id, ord, text, start, end, page) VALUES (?, ?, ?, ?, ?, ?)`
 	);
 	const insertKeywords = db.prepare(`INSERT INTO chunks_fts (rowid, text) VALUES (?, ?)`);
-	const insertVec = db.prepare(`INSERT INTO vec_chunks (chunk_id, embedding) VALUES (?, ?)`);
+	const insertVec = hasVectors ? db.prepare(`INSERT INTO vec_chunks (chunk_id, embedding) VALUES (?, ?)`) : null;
 
 	const tx = db.transaction(() => {
 		let itemId: number;
 		if (replaceId !== undefined) {
-			db.prepare(
-				`DELETE FROM vec_chunks WHERE chunk_id IN (SELECT id FROM chunks WHERE item_id = ?)`
-			).run(replaceId);
+			if (hasVectors)
+				db.prepare(`DELETE FROM vec_chunks WHERE chunk_id IN (SELECT id FROM chunks WHERE item_id = ?)`).run(replaceId);
 			db.prepare(`DELETE FROM chunks WHERE item_id = ?`).run(replaceId);
 			db.prepare(
 				`UPDATE items SET kind = ?, title = ?, source = ?, mime = ?, file_path = ?, tree = ?, content = ?,
@@ -162,7 +173,7 @@ export async function addItem(item: NewItem, replaceId?: number): Promise<number
 				: insertChunk.run(itemId, i, texts[i], null, null, pages[i] ?? null);
 			insertKeywords.run(chunkId, texts[i]);
 			// vec0 requires an integer key; better-sqlite3 sends plain numbers as REAL, so use BigInt.
-			insertVec.run(BigInt(chunkId), Buffer.from(new Float32Array(vectors[i]).buffer));
+			insertVec!.run(BigInt(chunkId), Buffer.from(new Float32Array(vectors[i]).buffer));
 		});
 		return itemId;
 	});
@@ -171,11 +182,10 @@ export async function addItem(item: NewItem, replaceId?: number): Promise<number
 
 /**
  * Record that indexing a file failed, on its item: a new file gets one (a card with the reason, no
- * text in the index), so it can be seen and retried; an indexed file keeps its earlier text.
- * Unsupported files (binaries, empty files) get no item. Returns the item's id, if any.
+ * text in the index), so it still shows in the library and can go on spaces; an indexed file keeps
+ * its earlier text. Returns the item's id.
  */
-export function markIndexFailed(tree: Tree, rel: string, hash: string | null, e: unknown): number | null {
-	if (e instanceof UnsupportedFileError) return null;
+export function markIndexFailed(tree: Tree, rel: string, hash: string | null, e: unknown): number {
 	const why = e instanceof Error ? e.message : String(e);
 	const retry = e instanceof ModelError ? 1 : null;
 	const existing = getItemByPath(tree, rel);
@@ -188,7 +198,7 @@ export function markIndexFailed(tree: Tree, rel: string, hash: string | null, e:
 		db.prepare(
 			`INSERT INTO items (kind, title, file_path, tree, sha256, content, preview, index_error, index_retry, tags)
 			 VALUES (?, ?, ?, ?, ?, '', ?, ?, ?, '')`
-		).run(detectKind(title), title, rel, tree, hash, `Not indexed: ${why}`, why, retry).lastInsertRowid
+		).run((e instanceof UnsupportedFileError && e.kind) || detectKind(title), title, rel, tree, hash, `Not indexed: ${why}`, why, retry).lastInsertRowid
 	);
 }
 
@@ -250,6 +260,11 @@ export async function indexFile(
 	{ replaceId, refetch = false }: { replaceId?: number; refetch?: boolean } = {}
 ): Promise<IndexResult> {
 	checkEmbedModel(); // fail before describing an image
+	// Big files (videos, mostly) aren't read: they can't be indexed, and reading one is slow and
+	// takes its size in memory (past 2 GiB, Node won't). They're shown as files the library can't read.
+	const { size } = await stat(absPath);
+	if (size > MAX_READ_BYTES)
+		throw new UnsupportedFileError(`Too large to index (${(size / 2 ** 30).toFixed(1)} GiB).`, 'file');
 	const bytes = new Uint8Array(await readFile(absPath));
 	const hash = sha256(bytes);
 	const existing = getItemByPath(tree, rel);
@@ -268,13 +283,13 @@ export async function indexFile(
 		content = await pdfText(absPath);
 	} else {
 		if (looksBinary(bytes))
-			throw new UnsupportedFileError(`Unsupported binary file type "${ext || '(none)'}".`);
+			throw new UnsupportedFileError(`Unsupported binary file type "${ext || '(none)'}".`, 'file');
 		try {
 			content = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
 		} catch {
-			throw new UnsupportedFileError('Not valid UTF-8 text.');
+			throw new UnsupportedFileError('Not valid UTF-8 text.', 'file');
 		}
-		if (!content.trim()) throw new UnsupportedFileError('File is empty.');
+		// An empty file is still an item (to tag, edit, or put on a space): it just has no chunks.
 	}
 
 	const itemId = await addItem(
