@@ -26,7 +26,7 @@ answers the question from them.
 | Kind | Extensions | What's indexed |
 | --- | --- | --- |
 | Markdown | `.md`, `.markdown` | the file, front matter included |
-| Link | `.link` | the text of the page it links to |
+| Link | `.link` | the text of the page it links to; for a PDF, its text; for an image, a description written by the chat model |
 | Space | `.space` | the file, front matter included |
 | LaTeX | `.tex`, `.sty`, `.bib` | the file |
 | Code | `.js`, `.py`, `.json`, and many more | the file |
@@ -45,7 +45,8 @@ Some things have nothing indexed, or not what you might expect:
   [AI-MODELS.md](AI-MODELS.md#the-chat-model-chat_model)).
 - **A link's page** is indexed as it was when the link was saved. Re-index on its item page
   fetches it again. A page that couldn't be fetched (it needs a password, or the site was down)
-  has nothing indexed; its card says why.
+  has nothing indexed; its card says why. So do links to a PDF or an image over 256 MiB, and
+  links to anything else (a video, say).
 - **A link's tags and other front matter fields** aren't searched.
 - **Files left out by the index rules** aren't indexed, nor are items removed from the library
   (see [DETAILS.md](DETAILS.md#index-rules)).

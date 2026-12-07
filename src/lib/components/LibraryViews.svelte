@@ -479,8 +479,8 @@
 		<input name="title" autocomplete="off" placeholder="Name (blank: the page’s title)" aria-label="Name" />
 		<p class="muted small">
 			Saved as a <code>.link</code> file in this folder of <code>data/managed</code>. The page is fetched
-			and its text indexed; one that can’t be fetched is added anyway, without its text. Images and
-			PDFs are saved as files of their own.
+			and its text indexed (a PDF’s text, or an image’s description), and nothing else is kept. One
+			that can’t be fetched is added anyway, without its text.
 		</p>
 		{#if addError?.kind === 'link'}<pre class="error small">{addError.text}</pre>{/if}
 		<div class="buttons">

@@ -952,26 +952,12 @@ export async function saveNote(folder: string, name: string, text: string): Prom
  * declares one), and index it. An image or a PDF is saved there as a file of its own instead.
  * Returns the item's id.
  */
-export function saveLink(url: string, title: string | undefined, folder: string): Promise<number> {
+export function saveLink(url: string, title: string | undefined, folder: string): Promise<number | null> {
 	return serialize(async () => {
+		// Always a .link file, whatever the URL is (a page, a PDF, an image): nothing fetched is kept.
 		const fetched = await fetchUrl(url);
 		const dir = await managedFolder(folder);
 		const at = (name: string) => (folder ? `${folder}/${name}` : name);
-		if (!('why' in fetched) && /^(image\/|application\/pdf)/i.test(fetched.type)) {
-			// Indexed like any file: an image is described, a PDF's text extracted.
-			let name = basename(decodeURIComponent(new URL(url).pathname)).replace(/[\\:\0]/g, '-').replace(/^\.+/, '');
-			name ||= 'download';
-			if (/pdf/i.test(fetched.type) && !/\.pdf$/i.test(name)) name += '.pdf';
-			name = await freeName(folder, name);
-			const abs = join(dir, name);
-			await writeFile(abs, fetched.bytes);
-			const st = await stat(abs);
-			const { itemId } = await indexFile('managed', at(name), abs);
-			stamp(itemId, st);
-			db.prepare(`UPDATE items SET source = ?, title = coalesce(?, title) WHERE id = ?`).run(url, title || null, itemId);
-			record({ path: keyOf('managed', at(name)), status: 'ingested', itemId });
-			return itemId;
-		}
 		const page = 'why' in fetched ? null : fetched;
 		const html = page && /html/i.test(page.type) ? new TextDecoder().decode(page.bytes) : '';
 		const cover = page && html ? pageIcon(html, page.finalUrl) : null;
@@ -983,10 +969,18 @@ export function saveLink(url: string, title: string | undefined, folder: string)
 		const fields = {
 			tree: 'managed' as const, rel: at(name), sha256: sha256(new TextEncoder().encode(text)), title, cover, fileTags: []
 		};
-		const itemId = await indexFetchedLink(url, fetched, fields);
-		stamp(itemId, st);
-		record({ path: keyOf('managed', at(name)), status: 'ingested', itemId });
-		return itemId;
+		try {
+			const itemId = await indexFetchedLink(url, fetched, fields);
+			stamp(itemId, st);
+			record({ path: keyOf('managed', at(name)), status: 'ingested', itemId });
+			return itemId;
+		} catch (e) {
+			// The model server, most likely. The link is saved all the same, with its card saying why.
+			await writeFailureNote('managed', at(name), message(e));
+			await failedItem('managed', at(name), abs, e);
+			record({ path: keyOf('managed', at(name)), status: 'failed', message: message(e) });
+			return null;
+		}
 	});
 }
 

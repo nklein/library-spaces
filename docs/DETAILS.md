@@ -78,6 +78,11 @@ An item's page (`/item/<id>/`) shows its file as it is now, in a way that suits 
 [FILE-FORMATS.md](FILE-FORMATS.md)).
 
 - **Breadcrumbs** go back to the Library in this tab's view, with its Folders switch and filters.
+- **A link** shows its page in a frame, a PDF in the browser's PDF viewer, and an image as it is,
+  all from where they are. A site that won't be shown inside others gets a link to open it in a
+  new tab instead (and, for a PDF, a picture of its first page).
+- **Cards** of images and PDFs, linked or not, show the image or the PDF's first page, from a
+  thumbnail kept in `data/thumbs/`.
 - **Re-index** indexes it again (for a link, it fetches its page again).
 - **Edit**, for text files in `data/managed/`, edits the file in place (see
   [FILE-FORMATS.md](FILE-FORMATS.md#editing-files)).

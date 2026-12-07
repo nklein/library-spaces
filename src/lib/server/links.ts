@@ -69,22 +69,83 @@ export function linkFileName(url: string): string {
 	return `${name || 'link'}${LINK_EXT}`;
 }
 
-/** A fetched URL: its bytes and type, or why it couldn't be fetched. */
+/**
+ * A fetched URL: its bytes and type, or why it couldn't be fetched. Only what can be indexed is
+ * downloaded (pages, PDFs, images): for anything else (a video, say) `bytes` is empty.
+ */
 export type Fetched = { why: string } | { type: string; bytes: Uint8Array; finalUrl: string };
 
+/** Types whose content is indexed: web pages and other text, PDFs, and images. */
+export const indexableType = (type: string) => !type || /^text\/|html|xml|json|^application\/pdf|^image\//i.test(type);
+
+/** Bigger downloads are given up on: a PDF or image this size is rare, and it's all held in memory. */
+const MAX_FETCH_BYTES = 256 * 2 ** 20;
+
+/** The body, unless it grows past `max` bytes (then null). */
+async function readLimited(res: Response, max: number): Promise<Uint8Array | null> {
+	if (!res.body) return new Uint8Array();
+	const parts: Uint8Array[] = [];
+	let size = 0;
+	for await (const part of res.body as unknown as AsyncIterable<Uint8Array>) {
+		size += part.length;
+		if (size > max) {
+			void res.body.cancel().catch(() => {});
+			return null;
+		}
+		parts.push(part);
+	}
+	const bytes = new Uint8Array(size);
+	let at = 0;
+	for (const p of parts) (bytes.set(p, at), (at += p.length));
+	return bytes;
+}
+
 export async function fetchUrl(url: string): Promise<Fetched> {
+	// 15 seconds for the server to answer; then longer for the body, which may be a big PDF.
+	const abort = new AbortController();
+	let timer = setTimeout(() => abort.abort(new DOMException('timed out', 'TimeoutError')), 15_000);
+	try {
+		return await fetchWith(url, abort.signal, () => {
+			clearTimeout(timer);
+			timer = setTimeout(() => abort.abort(new DOMException('timed out', 'TimeoutError')), 300_000);
+		});
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
+async function fetchWith(url: string, signal: AbortSignal, answered: () => void): Promise<Fetched> {
 	let res: Response;
 	try {
-		res = await fetch(url, { signal: AbortSignal.timeout(15000), redirect: 'follow' });
+		res = await fetch(url, { signal, redirect: 'follow' });
 	} catch (e) {
 		const err = e as Error & { cause?: { code?: string } };
 		return { why: err.name === 'TimeoutError' ? 'timed out' : `couldn't reach it (${err.cause?.code ?? err.message})` };
 	}
+	answered();
 	if (!res.ok) {
 		void res.body?.cancel();
 		return { why: `${res.status} ${res.statusText}`.trim() };
 	}
-	return { type: res.headers.get('content-type') ?? '', bytes: new Uint8Array(await res.arrayBuffer()), finalUrl: res.url || url };
+	const type = res.headers.get('content-type') ?? '';
+	const finalUrl = res.url || url;
+	if (!indexableType(type)) {
+		void res.body?.cancel().catch(() => {});
+		return { type, bytes: new Uint8Array(), finalUrl };
+	}
+	const tooBig = { why: `too large to fetch (over ${MAX_FETCH_BYTES / 2 ** 20} MiB)` };
+	if (Number(res.headers.get('content-length') ?? 0) > MAX_FETCH_BYTES) {
+		void res.body?.cancel().catch(() => {});
+		return tooBig;
+	}
+	let bytes: Uint8Array | null;
+	try {
+		bytes = await readLimited(res, MAX_FETCH_BYTES);
+	} catch (e) {
+		const err = e as Error;
+		return { why: err.name === 'TimeoutError' ? 'timed out' : `the download failed (${err.message})` };
+	}
+	return bytes ? { type, bytes, finalUrl } : tooBig;
 }
 
 const entities = (s: string) =>

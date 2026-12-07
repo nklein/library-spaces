@@ -1,8 +1,9 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { Resvg } from '@resvg/resvg-js';
-import { readFile, stat } from 'node:fs/promises';
-import { basename, extname } from 'node:path';
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { basename, extname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { checkEmbedModel, db, ensureVectorTable, getItemByPath, hasVectorTable, setItemTags } from './db';
 import { describeImage, embed, ModelError } from './models';
@@ -12,10 +13,10 @@ import { cleanTags } from '#lib/tags.ts';
 import { coverPath, frontSnippet, frontText, parseFrontMatter } from './frontmatter';
 import { fetchUrl, htmlToText, LINK_EXT, parseLinkFile, type Fetched } from './links';
 
-/** A problem with the file itself; retrying won't help, so it goes to data/failures. */
 /** Files bigger than this aren't read for indexing. */
 export const MAX_READ_BYTES = 2 ** 30;
 
+/** A problem with the file itself; retrying won't help, so it goes to data/failures. */
 export class UnsupportedFileError extends Error {
 	/** The kind its item takes, when the file's extension says something it isn't (binary .txt). */
 	kind?: ItemKind;
@@ -132,7 +133,7 @@ export async function addItem(item: NewItem, replaceId?: number): Promise<number
 	const vectors = texts.length ? await embed(texts.map((t) => documentPrompt(item.title, t))) : [];
 	const pages = item.paged ? ranges.map((r) => pageAt(item.content, r.start)) : [];
 	if (vectors.length) ensureVectorTable(vectors[0].length);
-	const hasVectors = !!db.prepare(`SELECT 1 FROM sqlite_master WHERE name = 'vec_chunks'`).get();
+	const hasVectors = hasVectorTable();
 
 	const fields = [
 		item.kind, item.title, item.source ?? null, item.mime ?? null, item.filePath ?? null,
@@ -337,7 +338,13 @@ async function indexLinkFile(
 	if (existing && samePage && !refetch) {
 		// Back from being removed (its chunks went), or its last indexing failed: its text is still here.
 		if ((existing.removed_at || existing.index_error) && !existing.unindexed && existing.content)
-			return addItem(linkItem(link.url, existing.content, existing.mime, { ...fields, title: fields.title ?? existing.title }), existing.id);
+			return addItem(
+				{
+					...linkItem(link.url, existing.content, existing.mime, { ...fields, title: fields.title ?? existing.title }),
+					paged: existing.mime === PDF_MIME
+				},
+				existing.id
+			);
 		if (!existing.index_error) {
 			updateLinkFields(existing.id, fields, existing.title);
 			return existing.id;
@@ -353,6 +360,45 @@ const linkItem = (url: string, text: string, mime: string | null, f: LinkFields)
 	kind: 'link', title: f.title || url, content: text || url, source: url, mime: mime ?? undefined,
 	filePath: f.rel, tree: f.tree, sha256: f.sha256, cover: f.cover, fileTags: f.fileTags
 });
+
+/** The name at the end of a URL ("paper.pdf"), as a title for a link to a file. */
+function urlFileName(url: string): string | undefined {
+	try {
+		return decodeURIComponent(new URL(url).pathname.split('/').pop() ?? '') || undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/** Run `work` on `bytes` in a temporary file, deleted afterwards (nothing fetched is kept). */
+async function withTempFile<T>(bytes: Uint8Array, ext: string, work: (path: string) => Promise<T>): Promise<T> {
+	const dir = await mkdtemp(join(tmpdir(), 'library-'));
+	try {
+		const path = join(dir, `fetched${ext}`);
+		await writeFile(path, bytes);
+		return await work(path);
+	} finally {
+		await rm(dir, { recursive: true, force: true });
+	}
+}
+
+/** A fetched image's description, as a local image's is made. */
+async function describeFetchedImage(bytes: Uint8Array, type: string): Promise<string> {
+	if (/svg/i.test(type)) return describeSvg(bytes);
+	if (/^image\/(png|jpeg|gif|webp)\b/i.test(type)) return describeImage(bytes);
+	// Others (AVIF, HEIC, TIFF, BMP): made a PNG for the model, with ImageMagick.
+	let png: Buffer;
+	try {
+		png = await withTempFile(bytes, '', async (path) =>
+			(await run('magick', [`${path}[0]`, '-auto-orient', '-resize', '2048x2048>', 'png:-'], {
+				encoding: 'buffer', maxBuffer: 256 * 2 ** 20, timeout: 120_000
+			})).stdout
+		);
+	} catch {
+		throw new UnsupportedFileError(`Not an image ImageMagick can read (${type}).`);
+	}
+	return describeImage(new Uint8Array(png));
+}
 
 /** Only the front matter changed (same URL): no fetching, no re-embedding. */
 function updateLinkFields(id: number, f: LinkFields, oldTitle: string) {
@@ -370,27 +416,42 @@ function updateLinkFields(id: number, f: LinkFields, oldTitle: string) {
 export async function indexFetchedLink(url: string, fetched: Fetched, f: LinkFields, replaceId?: number): Promise<number> {
 	if ('why' in fetched) return unindexedLink(url, fetched.why, f, replaceId);
 	const { type, bytes } = fetched;
-	if (type && !/^text\/|html|xml|json/i.test(type)) return unindexedLink(url, `not a web page (${type})`, f, replaceId);
+	const mime = type.split(';')[0].trim().toLowerCase();
+	// A PDF or an image is fetched, read, and let go: only its text, or description, is kept.
+	if (mime === PDF_MIME || mime.startsWith('image/')) {
+		const named = { ...f, title: f.title || urlFileName(url) };
+		try {
+			const text =
+				mime === PDF_MIME ? await withTempFile(bytes, '.pdf', pdfText) : await describeFetchedImage(bytes, mime);
+			return addItem({ ...linkItem(url, text, mime, named), paged: mime === PDF_MIME }, replaceId);
+		} catch (e) {
+			// A scanned PDF, an unreadable image: still shown (by its address), with nothing indexed.
+			if (e instanceof UnsupportedFileError) return unindexedLink(url, e.message, named, replaceId, mime);
+			throw e;
+		}
+	}
+	if (type && !/^text\/|html|xml|json/i.test(type))
+		return unindexedLink(url, `not a web page, PDF, or image (${mime})`, { ...f, title: f.title || urlFileName(url) }, replaceId, mime);
 	const body = decodeText(bytes);
 	const page = /html/i.test(type) ? htmlToText(body) : { title: '', text: body };
 	return addItem(linkItem(url, page.text, type, { ...f, title: f.title || page.title }), replaceId);
 }
 
-function unindexedLink(url: string, why: string, f: LinkFields, replaceId?: number): number {
-	const fields = [f.title || url, url, f.rel, f.tree, f.sha256, `Not indexed: ${why}`, f.cover, why];
+function unindexedLink(url: string, why: string, f: LinkFields, replaceId?: number, mime: string | null = null): number {
+	const fields = [f.title || url, url, mime, f.rel, f.tree, f.sha256, `Not indexed: ${why}`, f.cover, why];
 	const id = db.transaction(() => {
 		if (replaceId === undefined)
 			return Number(
 				db.prepare(
-					`INSERT INTO items (kind, title, source, file_path, tree, sha256, content, preview, cover, unindexed, tags, indexed_at)
-					 VALUES ('link', ?, ?, ?, ?, ?, '', ?, ?, ?, '', datetime('now'))`
+					`INSERT INTO items (kind, title, source, mime, file_path, tree, sha256, content, preview, cover, unindexed, tags, indexed_at)
+					 VALUES ('link', ?, ?, ?, ?, ?, ?, '', ?, ?, ?, '', datetime('now'))`
 				).run(...fields).lastInsertRowid
 			);
 		if (hasVectorTable())
 			db.prepare(`DELETE FROM vec_chunks WHERE chunk_id IN (SELECT id FROM chunks WHERE item_id = ?)`).run(replaceId);
 		db.prepare(`DELETE FROM chunks WHERE item_id = ?`).run(replaceId);
 		db.prepare(
-			`UPDATE items SET kind = 'link', title = ?, source = ?, file_path = ?, tree = ?, sha256 = ?, content = '',
+			`UPDATE items SET kind = 'link', title = ?, source = ?, mime = ?, file_path = ?, tree = ?, sha256 = ?, content = '',
 			 preview = ?, cover = ?, unindexed = ?, removed_at = NULL, index_error = NULL, index_retry = NULL,
 			 indexed_at = datetime('now') WHERE id = ?`
 		).run(...fields, replaceId);

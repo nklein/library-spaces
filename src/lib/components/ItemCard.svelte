@@ -25,6 +25,11 @@
 
 	/** A cover that fails to load (moved, renamed) falls back to the excerpt. */
 	let coverFailed = $state(false);
+	/** A PDF, or a link to an image or a PDF, shows the image or the PDF's first page (unless that fails). */
+	const linkThumb = $derived(
+		(item.kind === 'pdf' && !!item.file_path) || (item.kind === 'link' && /^(image\/|application\/pdf)/.test(item.mime ?? ''))
+	);
+	let thumbFailed = $state(false);
 
 	/**
 	 * A Markdown excerpt that starts with front matter fields ("isbn: …" lines, then a blank line;
@@ -45,6 +50,8 @@
 	{:else if item.cover && !coverFailed}
 		<img class="cover" src={coverSrc(item, true)} alt="Cover of {item.title}" loading="lazy" draggable="false"
 			referrerpolicy="no-referrer" onerror={() => (coverFailed = true)} />
+	{:else if linkThumb && !thumbFailed}
+		<img src="/files/{item.id}?thumb" alt={item.title} loading="lazy" draggable="false" onerror={() => (thumbFailed = true)} />
 	{:else if item.kind === 'image' && item.file_path}
 		<img src="/files/{item.id}?thumb" alt={item.title} loading="lazy" draggable="false" />
 	{:else if item.kind === 'code' || item.kind === 'latex'}

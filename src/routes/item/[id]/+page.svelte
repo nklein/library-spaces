@@ -13,7 +13,13 @@
 	let tab = $state<'rendered' | 'source'>('source');
 	let svgTab = $state<'image' | 'source'>('image');
 	/** A PDF's extracted text, page by page: pdftotext ends each page with a form feed. */
-	const pdfPages = $derived(item.kind === 'pdf' ? item.content.replace(/\f$/, '').split('\f') : []);
+	const pdfPages = $derived(
+		(item.kind === 'pdf' || (item.kind === 'link' && item.mime === 'application/pdf')) && item.content
+			? item.content.replace(/\f$/, '').split('\f')
+			: []
+	);
+	/** A linked image or PDF page that won't load: then the link is offered instead. */
+	let linkedImageFailed = $state(false);
 
 	/** Breadcrumbs for the folder the item appears in, like foo › bar. */
 	const crumbs = $derived(
@@ -396,6 +402,49 @@
 	{:else if item.kind === 'space'}
 		<p class="muted small">No description yet: Edit adds one, after the front matter.</p>
 	{/if}
+{:else if data.page?.as === 'image'}
+	<!-- Shown from where it is: the library keeps only its description. -->
+	{#if linkedImageFailed}
+		<p class="notice small muted">
+			The image can't be shown here. <a href={item.source} target="_blank" rel="noopener noreferrer">Open it in a new tab</a>.
+		</p>
+	{:else}
+		<a href={item.source} target="_blank" rel="noopener noreferrer">
+			<img class="full linked" src={item.source} alt={item.title} referrerpolicy="no-referrer" onerror={() => (linkedImageFailed = true)} />
+		</a>
+	{/if}
+	{#if item.content && !item.unindexed}
+		<h2>Description (indexed)</h2>
+		<p class="pre">{item.content}</p>
+	{/if}
+{:else if data.page?.as === 'pdf'}
+	{#await data.page.refused}
+		<div class="pdf waiting"></div>
+	{:then refused}
+		{#if refused}
+			<p class="notice small muted">
+				The PDF can't be shown here: {refused}.
+				<a href={item.source} target="_blank" rel="noopener noreferrer">Open it in a new tab</a>.
+			</p>
+			{#if !linkedImageFailed}
+				<a href={item.source} target="_blank" rel="noopener noreferrer">
+					<img class="first-page" src="/files/{item.id}?thumb" alt="The first page of {item.title}" onerror={() => (linkedImageFailed = true)} />
+				</a>
+			{/if}
+		{:else}
+			<!-- The browser's own PDF viewer, on the PDF where it is. -->
+			<iframe class="pdf" src={item.source} title={item.title} referrerpolicy="no-referrer"></iframe>
+		{/if}
+	{/await}
+	{#if pdfPages.length}
+		<details class="pages">
+			<summary>Text (indexed), {pdfPages.length} page{pdfPages.length === 1 ? '' : 's'}</summary>
+			{#each pdfPages as text, i (i)}
+				<h3 class="small muted"><a href="/files/{item.id}#page={i + 1}" target="_blank" rel="noopener noreferrer">Page {i + 1}</a></h3>
+				<p class="pre">{text}</p>
+			{/each}
+		</details>
+	{/if}
 {:else if data.page}
 	{#await data.page.refused}
 		<div class="page-frame waiting"></div>
@@ -447,6 +496,8 @@
 	/* SVGs often have no size of their own and a transparent background: give them room and a backdrop. */
 	.full.svg { width: 100%; max-height: 75vh; object-fit: contain; background: #fff; padding: 1rem; }
 	.full { max-width: 100%; border-radius: var(--radius); border: 1px solid var(--border); }
+	.full.linked { max-height: 80vh; object-fit: contain; }
+	.first-page { display: block; max-width: min(100%, 640px); max-height: 80vh; border: 1px solid var(--border); border-radius: var(--radius); background: #fff; }
 	.pre { white-space: pre-wrap; }
 	.pdf { width: 100%; height: 80vh; border: 1px solid var(--border); border-radius: var(--radius); }
 	.front { display: flex; gap: 1.25rem; align-items: flex-start; margin-bottom: 1rem; }

@@ -28,6 +28,8 @@ async function framingRefused(url: string): Promise<string | null> {
 		void res.body?.cancel();
 		const refused = "the site doesn't allow its pages to be shown inside other sites";
 		if (/deny|sameorigin/i.test(res.headers.get('x-frame-options') ?? '')) return refused;
+		if (/^\s*attachment/i.test(res.headers.get('content-disposition') ?? ''))
+			return 'the site sends it as a download, not to be shown';
 		const ancestors = (res.headers.get('content-security-policy') ?? '')
 			.split(';')
 			.map((d) => d.trim().split(/\s+/))
@@ -69,15 +71,19 @@ export const load: PageServerLoad = async ({ params, url }) => {
 		else if (item.file_path.toLowerCase().endsWith('.svg') && read) svgSource = await highlight(read.text, 'xml');
 	}
 	// A link's page is shown in a frame, unless the site refuses (checked while the page streams in).
+	// So is a PDF, in the browser's viewer; an image is just shown.
 	const page = item.kind === 'link' && item.source?.startsWith('http') ? item.source : null;
+	const as: 'pdf' | 'image' | 'page' =
+		item.mime === 'application/pdf' ? 'pdf' : item.mime?.startsWith('image/') ? 'image' : 'page';
 	return {
 		item,
-		page: page && {
-			refused: framingRefused(page),
+		page: page ? {
+			as,
+			refused: as === 'image' ? Promise.resolve(null) : framingRefused(page),
 			// A page from this app itself mustn't run as its own origin in the frame (it could reach
 			// out of the sandbox); other sites run as themselves, in their own origin.
 			sandbox: `allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox${new URL(page).origin === url.origin ? '' : ' allow-same-origin'}`
-		},
+		} : null,
 		rendered: await renderItem(item),
 		svgSource,
 		fileStatus: file?.status ?? null,

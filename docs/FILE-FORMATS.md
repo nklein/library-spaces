@@ -69,9 +69,9 @@ cover: https://en.wikipedia.org/static/apple-touch/wikipedia.png
 https://en.wikipedia.org/wiki/Kissing_number
 ```
 
-**Caveat:** if the URL you give "+ Add here → Link…" is an image or a PDF, no link is made. The
-file is downloaded into the folder instead, named after the end of the URL, and is then like any
-other file there.
+A link can be to a web page, a PDF, or an image. The library fetches it, indexes its text (or,
+for an image, a description), and keeps nothing else: no copy of the page, the PDF, or the image.
+Links to anything else (a video, say) are kept, but nothing is indexed.
 
 ## Space files
 
