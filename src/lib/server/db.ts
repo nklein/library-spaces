@@ -268,12 +268,6 @@ export function listShownItems(kind?: ItemKind): Item[] {
 }
 
 /** Items per kind, among those given. */
-export function countKinds(items: Item[]): Record<string, number> {
-	const counts: Record<string, number> = {};
-	for (const i of items) if (i.kind !== 'folder') counts[i.kind] = (counts[i.kind] ?? 0) + 1;
-	return counts;
-}
-
 export function getItem(id: number): Item | undefined {
 	const item = db
 		.prepare(

@@ -5,9 +5,14 @@
 	import { afterNavigate, goto, invalidateAll } from '$app/navigation';
 	import { note } from '#lib/note.svelte.ts';
 	import { arriveAt, placeOf, textUndo, undoAt } from '#lib/undo.ts';
+	import { current, setPlace, startFrom, tab, viewHref as placeHref } from '#lib/place.svelte.ts';
+	import type { LibraryView } from '#lib/browse.ts';
 	import type { LayoutProps } from './$types';
 
-	let { children }: LayoutProps = $props();
+	let { data, children }: LayoutProps = $props();
+
+	// A new tab starts at the place in the library the server last saw.
+	$effect(() => startFrom(data.sharedPlace));
 
 	// Undo only works on the page the change was made on: going elsewhere lets go of it.
 	afterNavigate(() => arriveAt(placeOf(page.url, page.data)));
@@ -36,24 +41,24 @@
 		{ id: 'kinds', label: 'By type' }
 	];
 
-	/** The library page's data, when it's the page shown. */
-	const library = $derived(
-		page.url.pathname === '/'
-			? (page.data as { view?: string; kind?: string | null; dir?: string; flat?: boolean; tags?: string[] })
-			: null
-	);
+	/** The view shown, if the page is the library's: Spaces, Grid, List, or By type. */
+	const shownView = $derived(page.url.pathname === '/' ? (page.data as { view?: string }).view : undefined);
+	/** A space's 📁 panel is open: the header's views switch the panel instead. */
+	const panelOpen = $derived(shownView === 'spaces' && tab.panelOpen);
+	/** The view to mark as the one shown: the panel's, while it's open. */
+	const currentView = $derived(panelOpen ? tab.view : shownView);
 
-	/** Switching between Grid, List and By type keeps the type filter and folder. */
+	/** Every view keeps this tab's place in the library: folder, Folders switch, and filters. */
 	function viewHref(view: string) {
 		if (view === 'spaces') return '/?view=spaces'; // the space last viewed
-		const p = new URLSearchParams({ view });
-		if (library && library.view !== 'spaces') {
-			if (library.kind) p.set('kind', library.kind);
-			if (library.dir) p.set('dir', library.dir);
-			if (library.flat) p.set('flat', '1');
-			for (const t of library.tags ?? []) p.append('tag', t);
-		}
-		return `/?${p}`;
+		return placeHref(view as LibraryView, current(data.sharedPlace).place);
+	}
+	/** With a space's panel open, Grid, List and By type change the panel, and Spaces closes it. */
+	function switchView(e: MouseEvent, view: string) {
+		if (!panelOpen || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+		e.preventDefault();
+		if (view === 'spaces') tab.closePanel?.();
+		else setPlace(view as LibraryView, tab.place, true);
 	}
 </script>
 
@@ -74,7 +79,9 @@
 	<!-- The library's views, always at hand: the header's right-hand end. -->
 	<div class="views" role="group" aria-label="Library view">
 		{#each views as v (v.id)}
-			<a href={viewHref(v.id)} aria-current={library?.view === v.id ? 'page' : undefined}>{v.label}</a>
+			<a href={viewHref(v.id)} onclick={(e) => switchView(e, v.id)} aria-current={currentView === v.id ? 'page' : undefined}
+				>{v.label}</a
+			>
 		{/each}
 	</div>
 </header>

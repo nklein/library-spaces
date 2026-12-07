@@ -1,4 +1,5 @@
 import { db, getItem, getMeta, itemTags, setItemTags, setMeta } from './db';
+import type { LibraryView, Place } from '#lib/browse.ts';
 import { folderOf } from '#lib/browse.ts';
 import { locateFileSync } from './paths';
 import { createSpace as createSpaceFile, duplicateSpace as duplicateSpaceFile, renameSpace } from './spacefiles';
@@ -77,6 +78,15 @@ export function rememberLibraryPage(query: string, spaceId?: number) {
 
 /** The Library page last viewed, as a query string, if any. */
 export const lastLibraryPage = () => getMeta('last_library');
+
+/**
+ * The last place in the library any tab used, with its view (JSON: see parsePlace in browse.ts):
+ * where a new tab starts.
+ */
+export const lastPlace = () => getMeta('last_place') ?? null;
+export function rememberPlace(view: LibraryView, place: Place) {
+	setMeta('last_place', JSON.stringify({ view, place }));
+}
 
 /**
  * Each space with a label that tells it apart: its name, or, when another space has the same name

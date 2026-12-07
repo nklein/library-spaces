@@ -78,7 +78,7 @@ export function placeOf(
 				(param && /^\d+$/.test(param) ? param : (data.space as { id: number } | undefined)?.id);
 			return `space:${id}`;
 		}
-		return `library:${data.view}:${data.dir ?? ''}`;
+		return `library:${data.view}:${(data.place as { dir?: string } | undefined)?.dir ?? ''}`;
 	}
 	const item = url.pathname.match(/^\/item\/(\d+)/);
 	if (item) return `item:${item[1]}`;

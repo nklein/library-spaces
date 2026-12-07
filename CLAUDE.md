@@ -39,7 +39,12 @@ plus "spaces": infinite canvases for arranging cards. Behaviour is documented in
     item's file in its tree.
 - `src/lib/components/SpaceView.svelte` — the canvas: tools, selection, arrows, the space dial
   and the blended transitions between spaces. Large; read the section comments.
+- `src/lib/components/LibraryViews.svelte` — Grid, List and By type, on the library page
+  (`mode="page"`) and in a space's 📁 panel (`mode="select"`, putting items on the space).
+- `src/lib/place.svelte.ts` — the tab's place in the library (folder, Folders switch, filters)
+  and view, in sessionStorage; the server keeps the last one (`meta` `last_place`) for new tabs.
 - `src/lib/browse.ts`, `arrows.ts`, `tags.ts`, `types.ts` — shared by server and browser.
+  `libraryView` in browse.ts decides what a view shows at a place.
 - `src/routes/` — `/` (Spaces/Grid/List/By type; its actions add uploads, notes and links to
   a folder), `item/[id]`, `search` (+ `search/ask` NDJSON stream), `controls` (indexing activity,
   pending retries, index rules, removed items), `spaces/[id]` (POST ops), `files/[id]` (serves

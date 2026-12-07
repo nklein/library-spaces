@@ -46,8 +46,11 @@ The Library page (`/`) has Grid, List, and By type views, filterable by type.
   "A", or "An" ("The Complete Stories" goes under C).
 - **Missing files:** items whose files can't be found (say, a linked folder was removed) are
   hidden and not counted, but they stay on their spaces and come back when the files do.
-- **The address** keeps the view, folder, Folders switch, and tag filter, so bookmarks keep them.
-  The Library link goes back to the Library page you were last on.
+- **Your place carries over.** Grid, List, By type, and a space's 📁 panel all show the same
+  folder, Folders switch, tag filter, and type filter, so switching between them, or going to a
+  space and back, keeps your place. Each tab keeps its own. A new tab starts where you last were
+  in any tab.
+- **The address** keeps the view and the place, so bookmarks keep them too.
 
 ### Adding
 
@@ -74,8 +77,7 @@ touched).
 An item's page (`/item/<id>/`) shows its file as it is now, in a way that suits its kind (see
 [FILE-FORMATS.md](FILE-FORMATS.md)).
 
-- **Breadcrumbs** go back to the Library view it was opened from: Grid, List, or By type, Folders
-  on or off, and its tag filter. Opened from elsewhere, they go back to the last one viewed.
+- **Breadcrumbs** go back to the Library in this tab's view, with its Folders switch and filters.
 - **Re-index** indexes it again (for a link, it fetches its page again).
 - **Edit**, for text files in `data/managed/`, edits the file in place (see
   [FILE-FORMATS.md](FILE-FORMATS.md#editing-files)).
@@ -120,8 +122,10 @@ from one into the next.
 
 ### Cards
 
-- **The 📁 panel** puts items, folders, and spaces on the space as cards, browsing by folder and
-  filtering by tag like the Library.
+- **The 📁 panel** is the Library's Grid, List, or By type, opened over the space, at your place in
+  the Library. Clicking an item puts it on the space as a card, or takes it off. Clicking a
+  folder opens it; its "+ Add to space" puts the folder's own card on the space. With the panel open, the header's Grid, List, and By type switch
+  the panel's view, and Spaces closes it.
 - **Double-click** a card to open it (a folder's card opens the folder). Shift-double-click
   selects it and every card its arrows lead to or come from, in place of the selection.
 - **Delete** (and ⌘X) take only the selected cards that are shown off the space: a card whose file

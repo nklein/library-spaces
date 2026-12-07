@@ -3,40 +3,78 @@
 	import type { SubmitFunction } from '$app/forms';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { crumbsFor, subfolderOf as relativeFolder, type Folder } from '#lib/browse.ts';
+	import {
+		countKinds,
+		crumbsFor,
+		folderOf,
+		folderPathOf,
+		inside,
+		libraryView,
+		placeQuery,
+		subfolderOf as relativeFolder,
+		type Folder,
+		type LibraryView,
+		type Place
+	} from '#lib/browse.ts';
 	import { KINDS, type Item, type ItemKind } from '#lib/types.ts';
 	import { keepUndoForNext } from '#lib/undo.ts';
 	import ItemCard from './ItemCard.svelte';
 
-	/** The Grid, List and By type views of the library, browsing by folder unless flattened. */
+	/**
+	 * The Grid, List and By type views of the library, browsing by folder unless flattened. On the
+	 * library's own page (`mode: 'page'`) cards open items and the folder and filters are in the
+	 * address. In a space's 📁 panel (`mode: 'select'`) the same views put items on the space or
+	 * take them off, and moving about calls `onplace` instead (links still work in a new tab).
+	 */
 	let {
-		data,
-		error
+		mode = 'page',
+		view,
+		place,
+		items,
+		dirs = [],
+		strayLinks = [],
+		error,
+		onplace,
+		self,
+		inSpace = new Set(),
+		ontoggle,
+		onaddall,
+		onfolder
 	}: {
-		data: {
-			view: 'grid' | 'list' | 'kinds';
-			kind?: ItemKind;
-			dir: string;
-			flat: boolean;
-			/** Showing only items with all of these tags. */
-			tags: string[];
-			/** Tags that would narrow what's shown, with how many items shown have each. */
-			tagOptions: { tag: string; count: number }[];
-			folders: Folder[];
-			items: Item[];
-			counts: Record<string, number>;
-			/** Symlinks in data/managed here, which belong in data/unmanaged. */
-			strayLinks: string[];
-		};
-		/** A folder that couldn't be made or removed. */
+		mode?: 'page' | 'select';
+		view: LibraryView;
+		place: Place;
+		/** Every item shown in the library (those with files to be found), folder items too. */
+		items: Item[];
+		/** Folders on disk: empty ones show too. */
+		dirs?: string[];
+		/** Page: symlinks in data/managed here, which belong in data/unmanaged. */
+		strayLinks?: string[];
+		/** Page: a folder that couldn't be made or removed. */
 		error?: string;
+		/** Select: moving to another place (folder, Folders switch, filters). */
+		onplace?: (place: Place) => void;
+		/** Select: the open space's own item, which can't go on itself. */
+		self?: number;
+		/** Select: what's on the space. */
+		inSpace?: Set<number>;
+		/** Select: put an item on the space, or take it off. */
+		ontoggle?: (item: Item, add: boolean) => void;
+		/** Select: put all of these on the space (⌘A: everything shown). */
+		onaddall?: (items: Item[]) => void;
+		/** Select: put a folder on the space as a card, or take it off. */
+		onfolder?: (path: string, add: boolean) => void;
 	} = $props();
+
+	const selecting = $derived(mode === 'select');
+	const shown = $derived(libraryView(items, dirs, place));
+	const counts = $derived(countKinds(items));
 
 	/** Form actions keep the page's settings in the URL (view, folder, type). */
 	const action = (name: string) => `?${page.url.searchParams}&/${name}`;
 	/** Naming a new folder or space here (a small form under the breadcrumbs). */
 	let naming = $state<'folder' | 'space' | null>(null);
-	const folderName = $derived(data.dir.split('/').at(-1));
+	const folderName = $derived(place.dir.split('/').at(-1));
 
 	// ---- Adding here: uploads, notes and links go into this folder of data/managed ----
 
@@ -48,7 +86,7 @@
 	let adding = $state<'upload' | 'note' | 'link' | null>(null);
 	let addError = $state<{ kind: 'upload' | 'note' | 'link'; text: string } | null>(null);
 	/** Where things added here go, as the dialogs say it. */
-	const here = $derived(data.dir ? `“${folderName}”` : 'the top level');
+	const here = $derived(place.dir ? `“${folderName}”` : 'the top level');
 
 	/** "+ Add here": what was picked. The menu goes back to its label straight away. */
 	function addHere(e: Event & { currentTarget: HTMLSelectElement }) {
@@ -86,95 +124,186 @@
 			};
 		};
 
-	/** A link to this page with some settings changed; the others (view, type, folder, tags) carry over. */
-	function href(params: { kind?: string | null; dir?: string; flat?: boolean; tags?: string[] }) {
-		const p = new URLSearchParams({ view: data.view });
-		const kind = params.kind === undefined ? data.kind : params.kind;
-		const dir = params.dir ?? data.dir;
-		const flat = params.flat ?? data.flat;
-		if (kind) p.set('kind', kind);
-		if (dir) p.set('dir', dir);
-		if (flat) p.set('flat', '1');
-		for (const t of params.tags ?? data.tags) p.append('tag', t);
-		return `/?${p}`;
-	}
-	/** Items are shown with the subfolder they're in when what's below the folder is shown too. */
-	const below = $derived(data.flat || data.tags.length > 0);
+	// ---- Moving about: the folder, the Folders switch, and the filters ----
 
-	const crumbs = $derived(crumbsFor(data.dir));
-	const subfolderOf = (item: Item) => relativeFolder(item, data.dir);
+	type Change = { kind?: ItemKind | null; dir?: string; flat?: boolean; tags?: string[] };
+	const moved = (c: Change): Place => ({
+		kind: c.kind === undefined ? place.kind : c.kind,
+		dir: c.dir ?? place.dir,
+		flat: c.flat ?? place.flat,
+		tags: c.tags ?? place.tags
+	});
+	/** The address of this view with some settings changed; the others carry over. */
+	const href = (c: Change) => `/?${placeQuery(view, moved(c))}`;
+	/** Go there: on the page, by following the link; in the panel, without leaving the space. */
+	function go(c: Change) {
+		if (selecting) onplace?.(moved(c));
+		else void goto(href(c));
+	}
+	/** A plain click on a link in the panel moves the panel; a click to open a new tab still does. */
+	function follow(e: MouseEvent, c: Change) {
+		if (!selecting || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+		e.preventDefault();
+		go(c);
+	}
+
+	/** Items are shown with the subfolder they're in when what's below the folder is shown too. */
+	const below = $derived(place.flat || place.tags.length > 0);
+
+	const crumbs = $derived(crumbsFor(place.dir));
+	const subfolderOf = (item: Item) => relativeFolder(item, place.dir);
 
 	const grouped = $derived(
-		KINDS.map((k) => ({ kind: k, items: data.items.filter((i) => i.kind === k) })).filter(
-			(g) => g.items.length
-		)
+		KINDS.map((k) => ({ kind: k, items: shown.items.filter((i) => i.kind === k) })).filter((g) => g.items.length)
 	);
-	const total = $derived(Object.values(data.counts).reduce((a, b) => a + b, 0));
+	const total = $derived(Object.values(counts).reduce((a, b) => a + b, 0));
+
+	// ---- Selecting (in the panel) ----
+
+	/** How many items in a folder (and below) are on the space. */
+	const onSpace = (f: Folder) =>
+		items.filter((i) => i.kind !== 'folder' && inSpace.has(i.id) && inside(folderOf(i), f.dir)).length;
+	/** Whether the folder itself is on the space, as a card. */
+	const folderOn = (f: Folder) => items.some((i) => i.kind === 'folder' && folderPathOf(i) === f.dir && inSpace.has(i.id));
+
+	function toggle(item: Item) {
+		if (item.id === self) return;
+		ontoggle?.(item, !inSpace.has(item.id));
+	}
+	const toggleKey = (e: KeyboardEvent, item: Item) => {
+		if (e.key !== ' ' && e.key !== 'Enter') return;
+		e.preventDefault();
+		toggle(item);
+	};
+
+	/** ⌘A in the panel adds every item shown (not folder cards), e.g. everything with the chosen tags. */
+	function onkeydown(e: KeyboardEvent) {
+		if (!selecting || !(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== 'a') return;
+		// Not while typing; the tag menu may still have focus after choosing a tag, which is fine.
+		if ((e.target as Element).closest?.('input, textarea, [contenteditable]')) return;
+		e.preventDefault();
+		onaddall?.(shown.items.filter((i) => i.id !== self));
+	}
 </script>
 
+<svelte:window {onkeydown} />
+
+{#snippet badge(item: Item)}
+	<span class="badge">{item.id === self ? 'This space' : inSpace.has(item.id) ? '✓ On this space' : '+ Add to space'}</span>
+{/snippet}
+
+{#snippet folderBadge(f: Folder)}
+	{@const on = folderOn(f)}
+	<button class="badge folder-badge" aria-pressed={on} onclick={() => onfolder?.(f.dir, !on)}
+		title={on ? 'Take the folder card off this space' : 'Put the folder itself on this space as a card'}>
+		{on ? '✓ Folder on this space' : '+ Add to space'}
+	</button>
+{/snippet}
+
 {#snippet card(item: Item)}
-	<ItemCard {item} href={itemHref(item)} folder={below ? subfolderOf(item) : ''} />
+	{#if selecting}
+		{@const itself = item.id === self}
+		<ItemCard
+			{item}
+			folder={below ? subfolderOf(item) : ''}
+			class={itself ? 'itself' : inSpace.has(item.id) ? 'on' : 'off'}
+			role="checkbox"
+			aria-checked={inSpace.has(item.id)}
+			aria-disabled={itself}
+			tabindex={itself ? -1 : 0}
+			onclick={() => toggle(item)}
+			onkeydown={(e) => toggleKey(e, item)}
+		>
+			{@render badge(item)}
+		</ItemCard>
+	{:else}
+		<ItemCard {item} href={itemHref(item)} folder={below ? subfolderOf(item) : ''} />
+	{/if}
+{/snippet}
+
+{#snippet rowContent(item: Item)}
+	<span class="kind">{item.kind}</span>
+	<span class="title">{#if below && subfolderOf(item)}<span class="muted">{subfolderOf(item)}/</span>{/if}{item.title}</span>
+	{#if selecting}{@render badge(item)}{:else}<span class="muted date">{item.created_at.slice(0, 10)}</span>{/if}
 {/snippet}
 
 {#snippet row(item: Item)}
-	<a class="row" href={itemHref(item)}>
-		<span class="kind">{item.kind}</span>
-		<span class="title">{#if below && subfolderOf(item)}<span class="muted">{subfolderOf(item)}/</span>{/if}{item.title}</span>
-		<span class="muted date">{item.created_at.slice(0, 10)}</span>
-	</a>
+	{#if selecting}
+		{@const itself = item.id === self}
+		<div
+			class={['row', itself ? 'itself' : inSpace.has(item.id) ? 'on' : 'off']}
+			role="checkbox"
+			aria-checked={inSpace.has(item.id)}
+			aria-disabled={itself}
+			tabindex={itself ? -1 : 0}
+			onclick={() => toggle(item)}
+			onkeydown={(e) => toggleKey(e, item)}
+		>
+			{@render rowContent(item)}
+		</div>
+	{:else}
+		<a class="row" href={itemHref(item)}>{@render rowContent(item)}</a>
+	{/if}
 {/snippet}
 
 <div class="toolbar">
 	<a
 		class="toggle"
-		href={href({ flat: !data.flat })}
+		href={href({ flat: !place.flat })}
+		onclick={(e) => follow(e, { flat: !place.flat })}
 		role="switch"
-		aria-checked={!data.flat}
-		title={data.flat ? 'Show folders' : 'Show everything in and below this folder at once'}
+		aria-checked={!place.flat}
+		title={place.flat ? 'Show folders' : 'Show everything in and below this folder at once'}
 	>
 		<span class="track" aria-hidden="true"><span class="knob"></span></span>
 		Folders
 	</a>
 	<div class="filters">
-		<a href={href({ kind: null })} class:active={!data.kind}>All ({total})</a>
+		<a href={href({ kind: null })} onclick={(e) => follow(e, { kind: null })} class:active={!place.kind}>All ({total})</a>
 		{#each KINDS as k (k)}
-			{#if data.counts[k]}
-				<a href={href({ kind: k })} class:active={data.kind === k}>{k} ({data.counts[k]})</a>
+			{#if counts[k]}
+				<a href={href({ kind: k })} onclick={(e) => follow(e, { kind: k })} class:active={place.kind === k}>{k} ({counts[k]})</a>
 			{/if}
 		{/each}
 	</div>
-	{#if data.tags.length || data.tagOptions.length}
+	{#if selecting}
+		<span class="muted small">Click an item to add it to this space or take it off; ⌘A adds everything shown.</span>
+	{/if}
+	{#if place.tags.length || shown.tagOptions.length}
 		<div class="tag-filter">
-			{#each data.tags as t (t)}
-				<a class="tag" href={href({ tags: data.tags.filter((x) => x !== t) })} title="Stop filtering by {t}">{t} <span aria-hidden="true">×</span></a>
+			{#each place.tags as t (t)}
+				{@const rest = place.tags.filter((x) => x !== t)}
+				<a class="tag" href={href({ tags: rest })} onclick={(e) => follow(e, { tags: rest })} title="Stop filtering by {t}">{t} <span aria-hidden="true">×</span></a>
 			{/each}
-			{#if data.tagOptions.length}
+			{#if shown.tagOptions.length}
 				<select
 					aria-label="Filter by tag"
 					onchange={(e) => {
 						const t = e.currentTarget.value;
-						if (t) void goto(href({ tags: [...data.tags, t] }));
+						e.currentTarget.value = '';
+						if (t) go({ tags: [...place.tags, t] });
 					}}
 				>
-					<option value="">{data.tags.length ? 'And tag…' : 'Filter by tag…'}</option>
-					{#each data.tagOptions as o (o.tag)}<option value={o.tag}>{o.tag} ({o.count})</option>{/each}
+					<option value="">{place.tags.length ? 'And tag…' : 'Filter by tag…'}</option>
+					{#each shown.tagOptions as o (o.tag)}<option value={o.tag}>{o.tag} ({o.count})</option>{/each}
 				</select>
 			{/if}
 		</div>
 	{/if}
 </div>
 
-{#if crumbs.length || !data.flat || total === 0}
+{#if selecting || crumbs.length || !place.flat || total === 0}
 		<nav class="crumbs" aria-label="Folder">
-			<a href={href({ dir: '' })}>Library</a>
+			<a href={href({ dir: '' })} onclick={(e) => follow(e, { dir: '' })}>Library</a>
 			{#each crumbs as c (c.dir)}
 				<span class="muted">›</span>
-				<a href={href({ dir: c.dir })}>{c.name}</a>
+				<a href={href({ dir: c.dir })} onclick={(e) => follow(e, { dir: c.dir })}>{c.name}</a>
 			{/each}
 			<!-- Uploads, notes (Markdown files), links (.link files), folders and spaces (.space files)
-			     go into this folder of data/managed. -->
+			     go into this folder of data/managed. Not from a space's panel. -->
+			{#if !selecting}
 			<span class="add-here">
-				{#if data.dir}
+				{#if place.dir}
 					<form
 						method="POST"
 						action={action('removeFolder')}
@@ -192,7 +321,7 @@
 							};
 						}}
 					>
-						<input type="hidden" name="dir" value={data.dir} />
+						<input type="hidden" name="dir" value={place.dir} />
 						<button class="link danger-link">Remove folder</button>
 					</form>
 				{/if}
@@ -206,9 +335,10 @@
 					<option value="space">Space…</option>
 				</select>
 			</span>
+			{/if}
 		</nav>
 	{/if}
-	{#if naming}
+	{#if naming && !selecting}
 		<!-- A new folder stays on this page; a new space opens (the action redirects to it). -->
 		<form
 			class="new-folder"
@@ -219,7 +349,7 @@
 				if (result.type === 'success' || result.type === 'redirect') naming = null;
 			}}
 		>
-			<input type="hidden" name="dir" value={data.dir} />
+			<input type="hidden" name="dir" value={place.dir} />
 			{#key naming}
 				<!-- svelte-ignore a11y_autofocus -->
 				<input name={naming === 'folder' ? 'folderName' : 'spaceName'} autocomplete="off" required autofocus
@@ -233,66 +363,86 @@
 	{/if}
 	{#if error}<p class="error small">{error}</p>{/if}
 	{#if addError?.kind === 'upload'}<pre class="error small">{addError.text}</pre>{/if}
-	{#if data.strayLinks.length}
+	{#if strayLinks.length && !selecting}
 		<div class="stray small" role="note">
 			<p>
-				{data.strayLinks.length === 1 ? 'This is a symlink' : 'These are symlinks'} in <code>data/managed</code>,
+				{strayLinks.length === 1 ? 'This is a symlink' : 'These are symlinks'} in <code>data/managed</code>,
 				where the library deletes files when asked to, even through a link into another folder. Links
 				to folders and files elsewhere belong in <code>data/unmanaged</code>, at the same path, where
 				nothing is ever written or deleted:
 			</p>
 			<ul>
-				{#each data.strayLinks as l (l)}<li><code>{l}</code></li>{/each}
+				{#each strayLinks as l (l)}<li><code>{l}</code></li>{/each}
 			</ul>
 		</div>
 	{/if}
 
-	{#if total === 0 && !data.folders.length}
+	{#if total === 0 && !shown.folders.length && !selecting}
 		<div class="card empty">
 			<p>Your library is empty.</p>
 			<p class="muted small">Add files, notes and links with the + buttons above, or put files in <code>data/managed</code>.</p>
 		</div>
-	{:else if !data.folders.length && !data.items.length}
+	{:else if !shown.folders.length && !shown.items.length}
 		<p class="muted">
-			Nothing here{data.kind ? ` of type ${data.kind}` : ''}{data.tags.length ? ` tagged ${data.tags.join(' and ')}` : ''}.
+			Nothing here{place.kind ? ` of type ${place.kind}` : ''}{place.tags.length ? ` tagged ${place.tags.join(' and ')}` : ''}.
 		</p>
 	{/if}
 
-	{#if data.view === 'list'}
-		{#if data.folders.length || data.items.length}
-			<div class="card list">
-				{#each data.folders as f (f.dir)}
-					<a class="row" href={href({ dir: f.dir })}>
-						<span class="kind">folder</span>
-						<span class="title">📁 {f.name}</span>
-						<span class="muted date">{f.count} item{f.count === 1 ? '' : 's'}</span>
-					</a>
+	{#if view === 'list'}
+		{#if shown.folders.length || shown.items.length}
+			<div class="card list" class:selecting>
+				{#each shown.folders as f (f.dir)}
+					{#if selecting}
+						{@const n = onSpace(f)}
+						<div class="row folder-row" class:some={n > 0} class:on={folderOn(f)}>
+							<span class="kind">folder</span>
+							<a class="title" href={href({ dir: f.dir })} onclick={(e) => follow(e, { dir: f.dir })}>📁 {f.name}</a>
+							<span class="muted date">{n} of {f.count} on this space {@render folderBadge(f)}</span>
+						</div>
+					{:else}
+						<a class="row" href={href({ dir: f.dir })}>
+							<span class="kind">folder</span>
+							<span class="title">📁 {f.name}</span>
+							<span class="muted date">{f.count} item{f.count === 1 ? '' : 's'}</span>
+						</a>
+					{/if}
 				{/each}
-				{#each data.items as item (item.id)}{@render row(item)}{/each}
+				{#each shown.items as item (item.id)}{@render row(item)}{/each}
 			</div>
 		{/if}
 	{:else}
-		{#if data.folders.length}
+		{#if shown.folders.length}
 			<div class="grid folders">
-				{#each data.folders as f (f.dir)}
-					<a class="card item folder-card" href={href({ dir: f.dir })}>
-						<strong class="title">📁 {f.name}</strong>
-						<span class="muted small">{f.count} item{f.count === 1 ? '' : 's'}</span>
-					</a>
+				{#each shown.folders as f (f.dir)}
+					{#if selecting}
+						{@const n = onSpace(f)}
+						<div class="card item folder-card" class:some={n > 0} class:on={folderOn(f)}>
+							<a class="open" href={href({ dir: f.dir })} onclick={(e) => follow(e, { dir: f.dir })}>
+								<strong class="title">📁 {f.name}</strong>
+								<span class="muted small">{n} of {f.count} on this space</span>
+							</a>
+							{@render folderBadge(f)}
+						</div>
+					{:else}
+						<a class="card item folder-card" href={href({ dir: f.dir })}>
+							<strong class="title">📁 {f.name}</strong>
+							<span class="muted small">{f.count} item{f.count === 1 ? '' : 's'}</span>
+						</a>
+					{/if}
 				{/each}
 			</div>
 		{/if}
-		{#if data.view === 'grid'}
-			{#if data.items.length}
-				<div class="grid">
-					{#each data.items as item (item.id)}{@render card(item)}{/each}
+		{#if view === 'grid'}
+			{#if shown.items.length}
+				<div class="grid" class:selecting>
+					{#each shown.items as item (item.id)}{@render card(item)}{/each}
 				</div>
 			{/if}
 		{:else}
 			{#each grouped as g (g.kind)}
 				<section>
 					<h2>{g.kind} <span class="muted">({g.items.length})</span></h2>
-					<div class="grid">
+					<div class="grid" class:selecting>
 						{#each g.items as item (item.id)}{@render card(item)}{/each}
 					</div>
 				</section>
@@ -300,15 +450,16 @@
 		{/if}
 	{/if}
 
+{#if !selecting}
 <form bind:this={uploadForm} class="hidden" method="POST" action={action('upload')} enctype="multipart/form-data" use:enhance={submitAdd('upload')}>
-	<input type="hidden" name="dir" value={data.dir} />
+	<input type="hidden" name="dir" value={place.dir} />
 	<input bind:this={fileInput} type="file" name="files" multiple onchange={() => fileInput?.files?.length && uploadForm?.requestSubmit()} />
 </form>
 
 <dialog bind:this={noteDialog} class="add-dialog" aria-labelledby="note-title">
 	<form method="POST" action={action('note')} use:enhance={submitAdd('note')}>
 		<h2 id="note-title">New note in {here}</h2>
-		<input type="hidden" name="dir" value={data.dir} />
+		<input type="hidden" name="dir" value={place.dir} />
 		<input name="name" autocomplete="off" placeholder="Name (blank: its first line)" aria-label="Name" />
 		<textarea name="content" rows="12" placeholder="Markdown…" aria-label="Contents"></textarea>
 		<p class="muted small">Saved as a Markdown file in this folder of <code>data/managed</code>.</p>
@@ -323,7 +474,7 @@
 <dialog bind:this={linkDialog} class="add-dialog" aria-labelledby="link-title">
 	<form method="POST" action={action('link')} use:enhance={submitAdd('link')}>
 		<h2 id="link-title">New link in {here}</h2>
-		<input type="hidden" name="dir" value={data.dir} />
+		<input type="hidden" name="dir" value={place.dir} />
 		<input name="url" type="url" placeholder="https://…" aria-label="URL" required />
 		<input name="title" autocomplete="off" placeholder="Name (blank: the page’s title)" aria-label="Name" />
 		<p class="muted small">
@@ -338,6 +489,8 @@
 		</div>
 	</form>
 </dialog>
+
+{/if}
 
 <style>
 	.stray {
@@ -421,4 +574,24 @@
 	.add-dialog p { margin: 0; }
 	.add-dialog textarea { font-family: var(--mono, ui-monospace, monospace); resize: vertical; }
 	.add-dialog .buttons { display: flex; justify-content: flex-end; gap: 0.5rem; }
+	/* In a space's panel: what's on the space stands out; the rest is faint until pointed at. */
+	.selecting :global(.item), .selecting .row { cursor: pointer; }
+	.selecting :global(.item.off), .selecting .row.off { opacity: 0.6; }
+	.selecting :global(.item.on) { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+	.selecting .row.on { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+	.selecting :global(.item.itself), .selecting .row.itself { opacity: 0.5; cursor: default; }
+	.selecting :global(.item:hover), .selecting .row:hover { opacity: 1; }
+	.badge { margin-left: auto; font-size: 0.75rem; color: var(--accent); white-space: nowrap; }
+	.folder-badge { background: none; border: 0; padding: 0; cursor: pointer; align-self: flex-start; margin: 0; }
+	.folder-card .open { display: flex; flex-direction: column; gap: 0.25rem; text-decoration: none; color: inherit; }
+	/* The folder's link covers its whole card or row, so a click anywhere but the button opens it. */
+	.folder-card, .folder-row { position: relative; cursor: pointer; }
+	.folder-card .open::after, .folder-row .title::after { content: ''; position: absolute; inset: 0; }
+	.folder-badge { position: relative; z-index: 1; }
+	.folder-card.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+	.folder-card.some { border-left: 4px solid var(--accent); }
+	/* Drawn inside, so the row's columns stay in line with the others. */
+	.folder-row.some { box-shadow: inset 4px 0 0 var(--accent); }
+	.folder-row .title { text-decoration: none; color: var(--text); }
+	.folder-row .date { display: flex; gap: 0.75rem; align-items: baseline; }
 </style>

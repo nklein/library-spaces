@@ -1,20 +1,21 @@
-import { browse, byTitle, folderOf, inside } from '#lib/browse.ts';
-import { countKinds, listShownItems } from '#lib/server/db.ts';
+import { countKinds, inside, parsePlace, placeFromQuery, placeQuery } from '#lib/browse.ts';
+import { listShownItems } from '#lib/server/db.ts';
 import {
 	createSpace,
 	defaultSpace,
 	findSpace,
 	lastLibraryPage,
+	lastPlace,
 	listSpaces,
 	rememberLibraryPage,
+	rememberPlace,
 	spaceArrows,
 	spaceCards,
 	spaceUrl
 } from '#lib/server/spaces.ts';
-import { KINDS, type ItemKind, type SpaceData } from '#lib/types.ts';
+import type { SpaceData } from '#lib/types.ts';
 import { error, fail, redirect } from '@sveltejs/kit';
 import { cleanFolder } from '#lib/browse.ts';
-import { cleanTags, hasAllTags, tagOptions } from '#lib/tags.ts';
 import { folderItem, managedSymlinks, removeFolder } from '#lib/server/folders.ts';
 import { diskFolders, foldersChanged, saveLink, saveNote, saveUpload, type SyncEvent } from '#lib/server/sync.ts';
 import { paths, within } from '#lib/server/paths.ts';
@@ -28,9 +29,15 @@ const VIEWS = ['spaces', 'grid', 'list', 'kinds'] as const;
 type View = (typeof VIEWS)[number];
 
 export const load: PageServerLoad = async ({ url }) => {
-	// Plain "/" (the Library link) goes back to the Library page you were last on.
+	// Plain "/" (a new tab, the logo) goes back to the Library page last viewed: the space, or the
+	// view at the place last used in the library.
 	if (!url.search) {
 		const last = lastLibraryPage();
+		const place = lastPlace();
+		if (last && !last.startsWith('space=') && place) {
+			const { view, place: p } = parsePlace(place);
+			redirect(303, `/?${placeQuery(view, p)}`);
+		}
 		if (last) redirect(303, `/?${last}`);
 	}
 	const v = url.searchParams.get('view');
@@ -70,35 +77,19 @@ export const load: PageServerLoad = async ({ url }) => {
 		};
 	}
 
+	// Grid, List and By type work out what to show in the browser (LibraryViews, with
+	// libraryView in browse.ts), from every item, as a space's 📁 panel does.
+	const here = placeFromQuery(url.searchParams);
 	rememberLibraryPage(url.searchParams.toString());
-	const k = url.searchParams.get('kind');
-	const kind = (KINDS as readonly string[]).includes(k ?? '') ? (k as ItemKind) : undefined;
-	const dir = (url.searchParams.get('dir') ?? '').replace(/^\/+|\/+$/g, '');
-	const flat = url.searchParams.get('flat') === '1';
-	const tags = cleanTags(url.searchParams.getAll('tag'));
+	rememberPlace(here.view, here.place);
+	const { dir } = here.place;
 	// Symlinks in data/managed to warn about: in the Grid, those in this folder; in the List and
 	// By type, everything below it too.
 	const strayLinks = managedSymlinks().filter((l) => {
 		const parent = l.split('/').slice(0, -1).join('/');
-		return view === 'grid' ? parent === dir : inside(parent, dir);
+		return here.view === 'grid' ? parent === dir : inside(parent, dir);
 	});
-	const all = kind ? shown.filter((i) => i.kind === kind) : shown;
-	// Everything at or below the current folder, by title, without folder cards.
-	const below = byTitle(all.filter((i) => i.kind !== 'folder' && inside(folderOf(i), dir)));
-	if (tags.length) {
-		// Filtering by tag looks below the folder too, as without Folders: matches are usually
-		// spread over subfolders. The breadcrumbs widen it.
-		// Subfolders with matches lead on down, counting only those.
-		const items = below.filter((i) => hasAllTags(i.tags, tags));
-		const { folders } = browse(items, dir);
-		return { view, kind, dir, flat, tags, tagOptions: tagOptions(items, tags), folders, items, counts, strayLinks };
-	}
-	const options = tagOptions(below, []);
-	// Folders on disk show even when empty, but not when showing one type: only folders with it.
-	const { folders, items } = browse(all, dir, kind ? [] : await diskFolders());
-	// Without Folders, everything below is listed, and this folder's subfolders still lead on down.
-	if (flat) return { view, kind, dir, flat, tags, tagOptions: options, folders, items: below, counts, strayLinks };
-	return { view, kind, dir, flat, tags, tagOptions: options, folders, items, counts, strayLinks };
+	return { view: here.view, place: here.place, items: shown, dirs: await diskFolders(), counts, strayLinks };
 };
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));

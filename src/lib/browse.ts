@@ -1,4 +1,5 @@
-import type { Item } from '#lib/types.ts';
+import { cleanTags, hasAllTags, tagOptions } from '#lib/tags.ts';
+import { KINDS, type Item, type ItemKind } from '#lib/types.ts';
 
 /** Folder browsing over item paths; used on the server (library views) and in the browser (spaces). */
 
@@ -111,4 +112,101 @@ export function coverSrc(item: Pick<Item, 'id' | 'cover'>, thumb: boolean): stri
 	const path = (fromTop ? cover.slice(1) : cover).split('/').map(encodeURIComponent).join('/');
 	const query = [fromTop && 'root', thumb && 'thumb'].filter(Boolean).join('&');
 	return `/item/${item.id}/${path}${query ? `?${query}` : ''}`;
+}
+
+// ---- Places in the library ----
+
+/** The library's views of its folders (the fourth view, Spaces, shows one space instead). */
+export const LIBRARY_VIEWS = ['grid', 'list', 'kinds'] as const;
+export type LibraryView = (typeof LIBRARY_VIEWS)[number];
+
+/**
+ * Where you are in the library, whichever view shows it: the folder, the Folders switch, the
+ * tag filter, and the type filter. Grid, List, By type, and a space's 📁 panel all share it.
+ */
+export interface Place {
+	dir: string;
+	flat: boolean;
+	tags: string[];
+	kind: ItemKind | null;
+}
+
+export const TOP: Place = { dir: '', flat: false, tags: [], kind: null };
+
+const isView = (v: unknown): v is LibraryView => (LIBRARY_VIEWS as readonly unknown[]).includes(v);
+
+/** A place and view from a library page's query string (`view=grid&dir=books&tag=a`). */
+export function placeFromQuery(params: URLSearchParams): { view: LibraryView; place: Place } {
+	const v = params.get('view');
+	const k = params.get('kind');
+	return {
+		view: isView(v) ? v : 'grid',
+		place: {
+			dir: cleanFolder(params.get('dir') ?? ''),
+			flat: params.get('flat') === '1',
+			tags: cleanTags(params.getAll('tag')),
+			kind: (KINDS as readonly string[]).includes(k ?? '') ? (k as ItemKind) : null
+		}
+	};
+}
+
+/** The query string for a view at a place: `view=grid&dir=books&tag=a`. */
+export function placeQuery(view: LibraryView, place: Place): string {
+	const p = new URLSearchParams({ view });
+	if (place.kind) p.set('kind', place.kind);
+	if (place.dir) p.set('dir', place.dir);
+	if (place.flat) p.set('flat', '1');
+	for (const t of place.tags) p.append('tag', t);
+	return p.toString();
+}
+
+/** A place and view as stored (JSON), tidied; the top of the library in Grid if it won't do. */
+export function parsePlace(json: string | null | undefined): { view: LibraryView; place: Place } {
+	try {
+		const v = JSON.parse(json ?? 'null') as { view?: unknown; place?: Partial<Place> } | null;
+		const p = v?.place ?? {};
+		return {
+			view: isView(v?.view) ? v.view : 'grid',
+			place: {
+				dir: cleanFolder(typeof p.dir === 'string' ? p.dir : ''),
+				flat: p.flat === true,
+				tags: Array.isArray(p.tags) ? cleanTags(p.tags) : [],
+				kind: (KINDS as readonly unknown[]).includes(p.kind) ? (p.kind as ItemKind) : null
+			}
+		};
+	} catch {
+		return { view: 'grid', place: { ...TOP } };
+	}
+}
+
+/** How many items of each type (folder items aren't counted: they stand for folders). */
+export function countKinds(items: Item[]): Record<string, number> {
+	const counts: Record<string, number> = {};
+	for (const i of items) if (i.kind !== 'folder') counts[i.kind] = (counts[i.kind] ?? 0) + 1;
+	return counts;
+}
+
+/**
+ * What a view of the library shows at a place: the subfolders that lead on down and the items
+ * listed, with the tags that would narrow it. `dirs` are folders on disk (empty ones show too).
+ */
+export function libraryView(
+	items: Item[],
+	dirs: string[],
+	place: Place
+): { folders: Folder[]; items: Item[]; tagOptions: { tag: string; count: number }[] } {
+	const { dir, flat, tags, kind } = place;
+	const all = kind ? items.filter((i) => i.kind === kind) : items;
+	// Everything at or below the folder, by title, without folder items.
+	const below = byTitle(all.filter((i) => i.kind !== 'folder' && inside(folderOf(i), dir)));
+	if (tags.length) {
+		// Filtering by tag looks below the folder too, as without Folders: matches are usually
+		// spread over subfolders. Subfolders with matches lead on down, counting only those.
+		const matching = below.filter((i) => hasAllTags(i.tags, tags));
+		return { folders: browse(matching, dir).folders, items: matching, tagOptions: tagOptions(matching, tags) };
+	}
+	// Folders on disk show even when empty, but not when showing one type: only folders with it.
+	const { folders, items: here } = browse(all, dir, kind ? [] : dirs);
+	// Without Folders, everything below is listed, and the folder's subfolders still lead on down.
+	return { folders, items: flat ? below : here, tagOptions: tagOptions(below, []) };
 }

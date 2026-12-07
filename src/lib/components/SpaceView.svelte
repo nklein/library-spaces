@@ -23,8 +23,9 @@
 	} from '#lib/types.ts';
 	import { folderPathOf } from '#lib/browse.ts';
 	import { arriveAt, keepUndo, keptUndo, textUndo, undoAt, type SpaceNow } from '#lib/undo.ts';
-	import FolderPicker from './FolderPicker.svelte';
+	import { setPlace, tab, viewHref } from '#lib/place.svelte.ts';
 	import ItemCard from './ItemCard.svelte';
+	import LibraryViews from './LibraryViews.svelte';
 	import SpaceDetails from './SpaceDetails.svelte';
 	import SpacePicker from './SpacePicker.svelte';
 
@@ -783,10 +784,20 @@
 	function setTool(t: Tool) {
 		if (t === 'folder' && tool !== 'folder') panelOpened = true;
 		tool = t;
+		tab.panelOpen = t === 'folder';
 		pending = null;
 		hover = null;
 		if (t !== 'arrow') arrowMenu = false;
 	}
+
+	// The header's Spaces button closes the panel (its other views switch the panel's view).
+	$effect(() => {
+		tab.closePanel = () => setTool('grab');
+		return () => {
+			tab.closePanel = null;
+			tab.panelOpen = false;
+		};
+	});
 
 	// --- Pointer gestures ---------------------------------------------------------------------
 
@@ -1574,7 +1585,8 @@
 		const item = itemById.get(id);
 		// A space's card goes to that space, blending over to it.
 		if (item?.kind === 'space' && item.space_id) return jumpTo(item.space_id);
-		void goto(item?.kind === 'folder' ? `/?view=grid&dir=${encodeURIComponent(folderPathOf(item))}` : `/item/${cardEl.dataset.card}/`);
+		// A folder's card opens the folder, in this tab's view of the library.
+		void goto(item?.kind === 'folder' ? viewHref(tab.view, { ...tab.place, dir: folderPathOf(item) }) : `/item/${cardEl.dataset.card}/`);
 	}
 
 	function straighten(arrow: SpaceArrow) {
@@ -1825,7 +1837,22 @@
 
 	{#if tool === 'folder'}
 		<div class="panel" data-ui>
-			<FolderPicker items={allItems} {dirs} self={info.itemId} {inSpace} ontoggle={toggleItem} onaddall={addItems} onfolder={toggleFolder} />
+			<!-- The library's own views, at this tab's place, putting items on the space instead of opening them. -->
+			<div class="panel-views">
+				<LibraryViews
+					mode="select"
+					view={tab.view}
+					place={tab.place}
+					items={allItems}
+					{dirs}
+					onplace={(p) => setPlace(tab.view, p, true)}
+					self={info.itemId}
+					{inSpace}
+					ontoggle={toggleItem}
+					onaddall={addItems}
+					onfolder={toggleFolder}
+				/>
+			</div>
 		</div>
 	{:else if !placed.length}
 		<p class="hint" data-ui>
@@ -2066,6 +2093,8 @@
 	.placed :global(.item) { box-shadow: 0 1px 3px rgb(0 0 0 / 0.08); }
 
 	.panel { position: absolute; inset: 0; overflow: auto; background: var(--bg); cursor: default; user-select: text; }
+	/* Clear of the tool palette on the left. */
+	.panel-views { padding: 1rem 1.25rem 3rem 5rem; max-width: 1200px; }
 	.hint { position: absolute; left: 50%; top: 40%; transform: translateX(-50%); margin: 0; color: var(--muted); }
 
 	.palette {

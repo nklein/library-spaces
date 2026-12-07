@@ -3,6 +3,7 @@
 	import { afterNavigate, beforeNavigate, goto, invalidateAll } from '$app/navigation';
 	import { coverSrc, folderOf } from '#lib/browse.ts';
 	import TagInput from '#lib/components/TagInput.svelte';
+	import { current, viewHref } from '#lib/place.svelte.ts';
 	import { keepUndo, keepUndoForNext, keptUndo, textUndo, undoAt } from '#lib/undo.ts';
 	import type { PageProps } from './$types';
 
@@ -145,29 +146,13 @@
 
 	/** Whether this page was reached from another page of the app (so Back returns there). */
 	let cameFromApp = $state(false);
-	/**
-	 * The Library view the breadcrumbs go back to: the one this tab came from (Grid, List or By
-	 * type, Folders on or off, filtered by tags or not), or else the last one viewed in any tab.
-	 */
-	let cameFromLibrary = $state<{ view: string; flat: boolean; tags: string[] } | null>(null);
-	const library = $derived(cameFromLibrary ?? data.library);
 	afterNavigate(({ from }) => {
 		if (from) cameFromApp = true;
-		const view = from?.url.pathname === '/' ? from.url.searchParams.get('view') : null;
-		if (view === 'grid' || view === 'list' || view === 'kinds')
-			cameFromLibrary = {
-				view,
-				flat: from!.url.searchParams.get('flat') === '1',
-				tags: from!.url.searchParams.getAll('tag')
-			};
 	});
-	/** A breadcrumb: the Library at `dir`, in the view it was left in. */
+	/** A breadcrumb: the Library at `dir`, in this tab's view, Folders switch, and filters. */
 	function libraryHref(dir: string) {
-		const p = new URLSearchParams({ view: library.view });
-		if (dir) p.set('dir', dir);
-		if (library.flat) p.set('flat', '1');
-		for (const t of library.tags) p.append('tag', t);
-		return `/?${p}`;
+		const { view, place } = current(data.sharedPlace);
+		return viewHref(view, { ...place, dir });
 	}
 
 	/**

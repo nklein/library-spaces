@@ -2,7 +2,7 @@ import { error, fail, redirect } from '@sveltejs/kit';
 import { folderOf, folderPathOf } from '#lib/browse.ts';
 import { recordItemSpaces, recordItemTags, recordRemoveItem } from '#lib/server/undo.ts';
 import { allItemTags, getItem, itemTags, setItemTags, softRemoveItem } from '#lib/server/db.ts';
-import { itemSpaces, lastLibraryPage, listSpaces, setItemSpaces, spaceLabels } from '#lib/server/spaces.ts';
+import { itemSpaces, listSpaces, setItemSpaces, spaceLabels } from '#lib/server/spaces.ts';
 import { cleanTags } from '#lib/tags.ts';
 import { readItemFile } from '#lib/server/ingest.ts';
 import { locateFile, shownPath } from '#lib/server/paths.ts';
@@ -17,13 +17,6 @@ import type { Actions, PageServerLoad } from './$types';
  * breadcrumbs to go back the same way: the Grid, List or By type (the Grid instead of Spaces),
  * whether Folders was off, and the tags it was filtered by.
  */
-function libraryMode(query: string | null | undefined): { view: string; flat: boolean; tags: string[] } {
-	const p = new URLSearchParams(query ?? '');
-	const view = p.get('view') ?? '';
-	if (!['grid', 'list', 'kinds'].includes(view)) return { view: 'grid', flat: false, tags: [] };
-	return { view, flat: p.get('flat') === '1', tags: cleanTags(p.getAll('tag')) };
-}
-
 /**
  * Why a page can't be shown in a frame here, or null if it can (or we can't tell: the frame then
  * shows whatever the browser makes of it). Many sites forbid framing with X-Frame-Options or a
@@ -77,7 +70,6 @@ export const load: PageServerLoad = async ({ params, url }) => {
 	const page = item.kind === 'link' && item.source?.startsWith('http') ? item.source : null;
 	return {
 		item,
-		library: libraryMode(lastLibraryPage()),
 		page: page && {
 			refused: framingRefused(page),
 			// A page from this app itself mustn't run as its own origin in the frame (it could reach
