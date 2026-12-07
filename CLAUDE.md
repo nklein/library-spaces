@@ -8,7 +8,7 @@ file is for working on the code.
 
 - `npm run dev` — dev server on http://localhost:5180 (5173 is taken on this machine).
 - `npm run check` — svelte-kit sync + svelte-check. Run after every change; keep it at 0 errors, 0 warnings.
-- `npm run build` — production build (adapter-node). Running it (`node build`) needs `ORIGIN` set,
+- `npm run build` — production build (adapter-node). Running it (`npm start`, which is `node ./build/index.js` reading `.env`) needs `ORIGIN` set,
   or form POSTs are rejected as cross-site.
 - There is no test suite; changes are verified in a headless browser (see Testing).
 

@@ -16,4 +16,4 @@ if [ -n "$AUTHORIZED_KEYS" ]; then
 else
 	echo 'AUTHORIZED_KEYS is not set, so there is no ssh access (rsync, sftp) to this container.' >&2
 fi
-exec node build
+exec node ./build/index.js
