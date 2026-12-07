@@ -128,6 +128,8 @@ from one into the next.
   the panel's view, and Spaces closes it.
 - **Double-click** a card to open it (a folder's card opens the folder). Shift-double-click
   selects it and every card its arrows lead to or come from, in place of the selection.
+- **Right-click** a card (Ctrl-click on a Mac) for the browser's link menu: "Open Link in New
+  Tab" opens its item page in a new tab. A middle click does the same.
 - **Delete** (and ⌘X) take only the selected cards that are shown off the space: a card whose file
   is missing stays.
 

@@ -23,6 +23,7 @@
 	} from '#lib/types.ts';
 	import { folderPathOf } from '#lib/browse.ts';
 	import { arriveAt, keepUndo, keptUndo, textUndo, undoAt, type SpaceNow } from '#lib/undo.ts';
+	import { browser } from '$app/env';
 	import { setPlace, tab, viewHref } from '#lib/place.svelte.ts';
 	import ItemCard from './ItemCard.svelte';
 	import LibraryViews from './LibraryViews.svelte';
@@ -828,11 +829,15 @@
 		  };
 	let drag = $state<Drag | null>(null);
 
+	const isMac = browser && /Mac|iPhone|iPad/.test(navigator.platform);
+
 	function onpointerdown(e: PointerEvent) {
 		const target = e.target as Element;
 		if (!target.closest('.arrow-tool')) arrowMenu = false;
 		if (!target.closest('.status-area')) detailsOpen = false;
 		if (e.button !== 0 || tool === 'folder' || nav) return; // no editing mid-move between spaces
+		// On a Mac, Ctrl-click opens the context menu, as a right click does: not a click or a drag.
+		if (e.ctrlKey && isMac) return;
 		if (target.closest('[data-ui]')) return;
 		// Canvas clicks don't move focus by themselves (drags prevent it), so a tag or tool button
 		// clicked earlier would keep it, and show a focus ring once a key like Shift is pressed.
@@ -994,6 +999,27 @@
 	function onShift(e: KeyboardEvent) {
 		if (e.key === 'Shift' && drag?.kind === 'cards' && drag.moved) moveCards(e.type === 'keydown');
 	}
+
+	/**
+	 * A context menu takes the pointer-up for itself, so anything begun by the press that opened it
+	 * (a drag on a long press, say) ends here instead of following the pointer once it's closed.
+	 */
+	function oncontextmenu() {
+		onpointerup();
+	}
+
+	/**
+	 * Cards are links to their item pages, so the browser's own context menu can open one in a new
+	 * tab (and a middle click does). A plain click arranges cards instead of following the link.
+	 */
+	function onclick(e: MouseEvent) {
+		if ((e.target as Element).closest('[data-card] a')) e.preventDefault();
+	}
+	// Added here rather than in the markup: the canvas takes clicks by pointer, not keys, and says so.
+	$effect(() => {
+		canvas.addEventListener('click', onclick);
+		return () => canvas.removeEventListener('click', onclick);
+	});
 
 	function onpointerup() {
 		if (!drag) return;
@@ -1628,6 +1654,7 @@
 	{onpointermove}
 	{onpointerup}
 	onpointercancel={onpointerup}
+	{oncontextmenu}
 	{ondblclick}
 	style:background-size="{GRID_SPACING * bg.k}px {GRID_SPACING * bg.k}px"
 	style:background-position="{bg.ox - SNAP * bg.k}px {bg.oy - SNAP * bg.k}px"
@@ -1720,7 +1747,7 @@
 						role="group"
 						aria-label={item.title}
 					>
-						<ItemCard {item} title="Double-click to open" />
+						<ItemCard {item} href="/item/{id}/" draggable="false" tabindex={-1} title="Double-click to open" />
 					</div>
 				{/if}
 			{/each}
@@ -1777,7 +1804,7 @@
 				role="group"
 				aria-label={item.title}
 			>
-				<ItemCard {item} title="Double-click to open" />
+				<ItemCard {item} href="/item/{id}/" draggable="false" tabindex={-1} title="Double-click to open" />
 			</div>
 		{/each}
 
@@ -2091,6 +2118,8 @@
 		background: color-mix(in srgb, var(--accent) 12%, transparent); z-index: 1;
 	}
 	.placed :global(.item) { box-shadow: 0 1px 3px rgb(0 0 0 / 0.08); }
+	/* Cards are links (for the context menu), but they don't light up like links on hover. */
+	.placed:not(.selected):not(.pending) :global(a.item:hover) { border-color: var(--card-border); }
 
 	.panel { position: absolute; inset: 0; overflow: auto; background: var(--bg); cursor: default; user-select: text; }
 	/* Clear of the tool palette on the left. */
