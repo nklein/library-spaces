@@ -32,8 +32,13 @@ and `src/lib/components/SpaceView.svelte` for the canvas.
   and `0` for tags added in the app.
 - **Removal** is a soft delete (`items.removed_at`) plus an exact-path exclude rule, so a
   restored item keeps its id, and so its places on spaces.
-- **The embedding model's name** is kept in `meta` (`embed_model`); a different `EMBED_MODEL` is
-  refused, as its vectors couldn't be compared.
+- **The embedding model's name** is kept in `meta` (`embed_model`), with the vectors' size
+  (`embed_dims`). A different `EMBED_MODEL` must be confirmed at startup (`embedmodel.ts`). The
+  new model is asked for one vector first, and again on confirming; if it fails, the start exits
+  with the reason and no code. Otherwise the first start stores a code with the old and new names
+  in `meta` (`re-index confirm`) and exits; a start with `EMBED_MODEL_CHANGE_CONFIRM` set to that
+  code drops `vec_chunks`, records the new model, and clears the code. Restoring the old model
+  clears it too.
 
 ## Indexing
 
@@ -79,7 +84,8 @@ and `src/lib/components/SpaceView.svelte` for the canvas.
 
 `init` in `src/hooks.server.ts` runs before the first request:
 
-1. The migrations in `migrate.ts`, each cheap once done:
+1. The embedding model check (above), first, so refusing a change leaves everything as it was.
+2. The migrations in `migrate.ts`, each cheap once done:
    - `splitTrees`: the old `data/files/` becomes `data/managed/`, its symlinks move to the same
      paths in `data/unmanaged/`, and links stored only in the database become `.link` files;
    - `migrateStorage`: text files stored whole become pointers into their files, keeping their
@@ -90,9 +96,15 @@ and `src/lib/components/SpaceView.svelte` for the canvas.
    - `applyFrontMatter`: applies front matter to files indexed before it was read;
    - `spacesAsItems`: gives spaces stored only in the database `.space` files, in
      `data/managed/spaces/`.
-2. `startSync`: starts the watchers, then queues removing newly excluded items, emptying the
-   retired `data/inbox/`, the catch-up pass, re-indexing items with no recorded hash, and
-   retrying PDFs that failed before PDFs could be read.
+3. `startSync`: starts the watchers, then queues removing newly excluded items, emptying the
+   retired `data/inbox/`, the catch-up pass, re-indexing items with no recorded hash, retrying
+   PDFs that failed before PDFs could be read, and re-embedding.
+   - **Re-embedding** (`startReembedding` in `sync.ts`) embeds chunks that have no vectors, which
+     after a change of model is all of them, from the text already there: stored text, or the
+     chunk's range of its file. A file whose hash no longer matches is indexed again instead.
+     Each item is its own turn in the queue, so new files aren't kept waiting. It stops if the
+     model server fails and tries again a minute later, and it runs at every start, so an
+     interrupted run carries on.
 
 ## Search
 

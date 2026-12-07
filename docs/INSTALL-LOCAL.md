@@ -45,7 +45,8 @@ image descriptions). By default both run in the Ollama on your computer:
 To use other models, an Ollama on another machine, Ollama's cloud models, or a hosted service
 with an OpenAI-compatible API (OpenRouter, Together, a hosted vLLM, …), see
 [AI-MODELS.md](AI-MODELS.md). Choose the embedding model before you add much: changing it later
-means indexing everything again.
+means embedding everything again (see
+[Changing the embedding model](AI-MODELS.md#changing-the-embedding-model)).
 
 ## The production build
 

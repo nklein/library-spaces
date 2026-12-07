@@ -84,6 +84,18 @@
 		{/if}
 		{#if indexing.retrying.length}<span class="muted">Retrying: {indexing.retrying.join(', ')}</span>{/if}
 	</p>
+	{#if data.reembed?.running}
+		<p class="card result">
+			Re-embedding with the new embedding model, <strong>{data.reembed.model}</strong>: {data.reembed.done} of
+			{data.reembed.total} items done. Until it finishes, search by meaning finds only what's been done.
+			<button type="button" class="secondary" onclick={() => invalidateAll()}>Refresh</button>
+		</p>
+	{:else if data.reembed?.stopped}
+		<p class="card result error">
+			Re-embedding with <strong>{data.reembed.model}</strong> stopped after {data.reembed.done} of
+			{data.reembed.total} items: {data.reembed.stopped}. It tries again every minute.
+		</p>
+	{/if}
 	{#if indexing.recent.length}
 		<details>
 			<summary class="small">Recently</summary>

@@ -156,14 +156,20 @@ export function setMeta(key: string, value: string) {
 	db.prepare(`INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)`).run(key, value);
 }
 
+export function deleteMeta(key: string) {
+	db.prepare(`DELETE FROM meta WHERE key = ?`).run(key);
+}
+
 /** Ollama treats `embeddinggemma` and `embeddinggemma:latest` as the same model. */
-function normalizeModel(name: string): string {
+export function normalizeModel(name: string): string {
 	const last = name.split('/').pop() ?? name;
 	return last.includes(':') ? name : `${name}:latest`;
 }
 
+// The startup check (embedmodel.ts) stops a changed EMBED_MODEL before anything is embedded, so
+// these only guard against a change it didn't see.
 const reindexHint = () =>
-	`Set EMBED_MODEL back, or delete ${config.dataDir}/library.db to re-index with the new model.`;
+	'Set EMBED_MODEL back, or restart the server: it explains how to change embedding models.';
 
 /**
  * Vectors from different embedding models are not comparable, even when they have the same
@@ -185,7 +191,9 @@ export function ensureVectorTable(dims: number) {
 	if (storedDims) {
 		if (Number(storedDims) !== dims)
 			throw new Error(
-				`Index was built with ${storedDims}-dim embeddings but the model returned ${dims}. ${reindexHint()}`
+				`Index was built with ${storedDims}-dim embeddings but "${config.embed.model}" returned ${dims}: ` +
+					'the model behind that name has changed. Use a model that returns the old size, or another name ' +
+					'for this one, and restart the server: it explains how to change embedding models.'
 			);
 		// Libraries indexed before the model name was recorded: adopt the current model.
 		if (!getMeta('embed_model')) setMeta('embed_model', normalizeModel(config.embed.model));

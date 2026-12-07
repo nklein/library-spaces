@@ -3,9 +3,12 @@ import { lstat, mkdir, readdir, readFile, readlink, realpath, rename, rm, rmdir,
 import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path';
 import type { Item, Tree } from '#lib/types.ts';
 import { config } from './config';
-import { db, deleteItem, getItem, getItemByPath, getMeta, setMeta } from './db';
-import { addItem, detectKind, indexFetchedLink, indexFile, looksBinary, markIndexFailed, sha256, UnsupportedFileError } from './ingest';
-import { ModelError } from './models';
+import { db, deleteItem, ensureVectorTable, getItem, getItemByPath, getMeta, hasVectorTable, setMeta } from './db';
+import {
+	addItem, detectKind, documentPrompt, indexFetchedLink, indexFile, looksBinary, markIndexFailed, readItemFile, sha256,
+	UnsupportedFileError
+} from './ingest';
+import { embed, ModelError } from './models';
 import { fetchUrl, htmlToText, linkFileName, linkFileText, pageIcon } from './links';
 import { inTree, locateFile, paths, shownPath, TREES, within } from './paths';
 import { adoptMovedSpace, isSpaceFile, syncSpaceFile } from './spacefiles';
@@ -71,8 +74,21 @@ const state = {
 	lastSync: null as string | null,
 	reconcile: null as null | { at: string; removed: number; added: number; running: boolean },
 	/** The Controls page's "Retry all": how far it got, and why it stopped early, if it did. */
-	retryAll: null as null | { running: boolean; total: number; done: number; stopped: string | null }
+	retryAll: null as null | { running: boolean; total: number; done: number; stopped: string | null },
+	/** Re-embedding chunks that have no vectors (after the embedding model changed). */
+	reembed: null as null | ReembedStatus
 };
+
+export interface ReembedStatus {
+	running: boolean;
+	model: string;
+	total: number;
+	done: number;
+	/** Items whose files are missing: left for a later start. */
+	skipped: number;
+	/** Why it stopped early (the model server failed); it tries again after a while. */
+	stopped: string | null;
+}
 
 function record(e: Omit<SyncEvent, 'at'>) {
 	state.recent.unshift({ ...e, at: new Date().toISOString() });
@@ -599,6 +615,127 @@ export function startSync() {
 	serialize(startupSync).catch((e) => console.error('[files] startup pass failed:', e));
 	serialize(reindexUnhashed).catch((e) => console.error('[files] re-indexing failed:', e));
 	serialize(retryPdfFailures).catch((e) => console.error('[files] retrying PDFs failed:', e));
+	// Last, so files changed while the server was stopped are re-indexed (with vectors) first.
+	serialize(async () => startReembedding()).catch((e) => console.error('[embed] re-embedding failed:', e));
+}
+
+// ---- Re-embedding ----
+
+const REEMBED_RETRY_MS = 60_000;
+let reembedTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** Items with chunks that have no vectors: every item with chunks, just after the model changed. */
+function itemsNeedingVectors(): number[] {
+	return db
+		.prepare(
+			hasVectorTable()
+				? `SELECT DISTINCT c.item_id FROM chunks c
+				   WHERE NOT EXISTS (SELECT 1 FROM vec_chunks v WHERE v.chunk_id = c.id) ORDER BY c.item_id`
+				: `SELECT DISTINCT item_id FROM chunks ORDER BY item_id`
+		)
+		.pluck()
+		.all() as number[];
+}
+
+/**
+ * Embed an item's chunks that have no vectors, from the text already there: stored text, or the
+ * chunk's range of its file. Nothing is fetched or described again. A file changed since it was
+ * indexed is indexed again instead, as its ranges no longer fit it.
+ */
+async function reembedItem(id: number): Promise<'done' | 'skipped'> {
+	const item = getItem(id);
+	if (!item) return 'done';
+	const chunks = db
+		.prepare(
+			`SELECT id, text, start, end FROM chunks c WHERE item_id = ?${
+				hasVectorTable() ? ' AND NOT EXISTS (SELECT 1 FROM vec_chunks v WHERE v.chunk_id = c.id)' : ''
+			} ORDER BY ord`
+		)
+		.all(id) as { id: number; text: string; start: number | null; end: number | null }[];
+	if (!chunks.length) return 'done';
+
+	let fileText = '';
+	if (chunks.some((c) => c.start !== null) && item.file_path) {
+		const ref = { tree: item.tree ?? 'managed', file_path: item.file_path } as const;
+		const file = await readItemFile(ref, item.sha256);
+		if (!file) return 'skipped'; // missing: hidden for now, and re-embedded at a later start
+		if (!file.current) {
+			const found = await locateFile(ref);
+			if (!found) return 'skipped';
+			await ingestOne(ref.tree, ref.file_path, found.abs);
+			return 'done';
+		}
+		fileText = file.text;
+	}
+	const texts = chunks.map((c) => (c.start !== null && c.end !== null ? fileText.slice(c.start, c.end) : c.text));
+	const vectors = await embed(texts.map((t) => documentPrompt(item.title, t)));
+	ensureVectorTable(vectors[0].length);
+	const exists = db.prepare(`SELECT 1 FROM chunks WHERE id = ?`);
+	const insert = db.prepare(`INSERT INTO vec_chunks (chunk_id, embedding) VALUES (?, ?)`);
+	db.transaction(() => {
+		chunks.forEach((c, i) => {
+			// The item may have been removed or re-indexed while this was being embedded.
+			if (exists.get(c.id)) insert.run(BigInt(c.id), Buffer.from(new Float32Array(vectors[i]).buffer));
+		});
+	})();
+	return 'done';
+}
+
+/**
+ * Re-embed every chunk without a vector, an item at a time, each as its own turn in the queue so
+ * new and changed files aren't kept waiting behind it. Runs at every start, so a re-embedding cut
+ * short carries on; when there's nothing to do it's one quick query.
+ */
+function startReembedding() {
+	if (reembedTimer) clearTimeout(reembedTimer);
+	reembedTimer = null;
+	const ids = itemsNeedingVectors();
+	if (!ids.length) {
+		if (state.reembed?.running) state.reembed.running = false;
+		return;
+	}
+	const status: ReembedStatus = {
+		running: true, model: config.embed.model, total: ids.length, done: 0, skipped: 0, stopped: null
+	};
+	state.reembed = status;
+	console.log(`[embed] re-embedding ${ids.length} items with ${config.embed.model}`);
+	const step = (i: number) => {
+		if (i >= ids.length) {
+			status.running = false;
+			console.log(
+				`[embed] re-embedding done: ${status.done} items` +
+					(status.skipped ? `, ${status.skipped} skipped (files missing; tried again at the next start)` : '')
+			);
+			return;
+		}
+		serialize(async () => {
+			state.current = `re-embedding ${i + 1} of ${ids.length}`;
+			try {
+				return await reembedItem(ids[i]);
+			} finally {
+				state.current = null;
+			}
+		}).then(
+			(r) => {
+				if (r === 'skipped') status.skipped++;
+				else status.done++;
+				step(i + 1);
+			},
+			(e) => {
+				if (e instanceof ModelError) {
+					status.running = false;
+					status.stopped = message(e);
+					console.error(`[embed] re-embedding stopped: ${message(e)}. Trying again in a minute.`);
+					reembedTimer = setTimeout(() => void serialize(async () => startReembedding()), REEMBED_RETRY_MS);
+					return;
+				}
+				console.error(`[embed] re-embedding item ${ids[i]} failed:`, e);
+				status.skipped++;
+				step(i + 1);
+			}
+		);
+	};
+	step(0);
 }
 
 // ---- Restoring ----
@@ -861,6 +998,7 @@ export function syncStatus() {
 		recent: state.recent.slice(0, 20),
 		lastSync: state.lastSync,
 		reconcile: state.reconcile,
-		retryAll: state.retryAll
+		retryAll: state.retryAll,
+		reembed: state.reembed
 	};
 }

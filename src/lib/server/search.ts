@@ -294,7 +294,9 @@ async function meaningHits(queryVec: Buffer, k: number, read: ReturnType<typeof 
 
 /** Exact-term matches (if the question has exact terms), then passages close in meaning. */
 export async function search(query: string): Promise<SearchHit[]> {
-	if (!hasVectorTable()) return [];
+	// No vectors and no chunks: nothing indexed yet. (Chunks without vectors, as just after the
+	// embedding model changed, can still be found by their exact words.)
+	if (!hasVectorTable() && !db.prepare(`SELECT 1 FROM chunks LIMIT 1`).get()) return [];
 	checkEmbedModel();
 	// EmbeddingGemma's query prompt format.
 	const [vec] = await embed([`task: search result | query: ${query}`]);

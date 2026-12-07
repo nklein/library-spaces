@@ -46,8 +46,13 @@ export const variables = defineEnvVars({
 		schema: (value: string | undefined) => value ?? 'none'
 	},
 	EMBED_MODEL: {
-		description: 'Embedding model. Changing it requires re-indexing (delete data/library.db).',
+		description:
+			'Embedding model. Changing it re-embeds everything; the server explains how to confirm that at startup.',
 		schema: withDefault('embeddinggemma')
+	},
+	EMBED_MODEL_CHANGE_CONFIRM: {
+		description: 'Confirms a change of EMBED_MODEL: the code the server printed when it saw the change.',
+		schema: withDefault('')
 	},
 	CHAT_MODEL: {
 		description: 'Model for answers and image descriptions, e.g. gemma4:cloud after `ollama signin`.',

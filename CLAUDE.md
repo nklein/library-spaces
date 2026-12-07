@@ -33,6 +33,8 @@ plus "spaces": infinite canvases for arranging cards. Behaviour is documented in
   - `models.ts` — embeddings, streamed answers and image descriptions, through Ollama's API or an
     OpenAI-compatible one (`CHAT_API`, `EMBED_API`).
   - `migrate.ts` — one-off data migrations run at startup from `hooks.server.ts`.
+  - `embedmodel.ts` — the startup check that a changed `EMBED_MODEL` is confirmed
+    (`EMBED_MODEL_CHANGE_CONFIRM`); `sync.ts` then re-embeds chunks without vectors.
   - `paths.ts` — `data/` paths; `within()` guards against escaping them; `locateFile` finds an
     item's file in its tree.
 - `src/lib/components/SpaceView.svelte` — the canvas: tools, selection, arrows, the space dial

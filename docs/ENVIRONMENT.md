@@ -13,6 +13,7 @@ How the two models are used and examples of these together are in
 | Variable | Default | |
 | --- | --- | --- |
 | `EMBED_MODEL` | `embeddinggemma` | the embedding model. Recorded in the database; see [Changing the embedding model](AI-MODELS.md#changing-the-embedding-model) |
+| `EMBED_MODEL_CHANGE_CONFIRM` | (empty) | confirms a change of `EMBED_MODEL`: the code the library printed when it saw the change (see [Changing the embedding model](AI-MODELS.md#changing-the-embedding-model)) |
 | `CHAT_MODEL` | `gemma4-12b-128k:latest` | the model for answers and image descriptions; it must accept images. E.g. `gemma4:cloud` after `ollama signin` for a larger, faster model |
 | `OLLAMA_HOST` | `http://localhost:11434` | the Ollama server for any model without a base URL of its own |
 | `OLLAMA_API_KEY` | (empty) | bearer key for `OLLAMA_HOST`, e.g. when it is `https://ollama.com` |

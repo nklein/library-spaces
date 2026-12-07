@@ -95,6 +95,7 @@ export const load: PageServerLoad = async () => ({
 	indexing: (({ current, waiting, retrying, recent }) => ({ current, waiting, retrying, recent }))(syncStatus()),
 	pending: pending(),
 	retryAll: syncStatus().retryAll,
+	reembed: syncStatus().reembed,
 	rules: rulesStatus(),
 	reconcile: syncStatus().reconcile,
 	removed: await removedList()

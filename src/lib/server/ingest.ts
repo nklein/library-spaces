@@ -107,6 +107,9 @@ interface NewItem {
 	fileTags?: string[];
 }
 
+/** What's embedded for a chunk: EmbeddingGemma's document prompt format, harmless for other models. */
+export const documentPrompt = (title: string, text: string) => `title: ${title} | text: ${text.replace(/\f/g, '')}`;
+
 /**
  * Chunk, embed and store an item. With `replaceId`, that item is re-indexed in place (same id,
  * new content and chunks). Returns the item id.
@@ -115,8 +118,7 @@ export async function addItem(item: NewItem, replaceId?: number): Promise<number
 	checkEmbedModel();
 	const ranges = chunkRanges(item.content);
 	const texts = ranges.map((r) => item.content.slice(r.start, r.end));
-	// EmbeddingGemma's document prompt format; harmless for other embedding models.
-	const vectors = await embed(texts.map((t) => `title: ${item.title} | text: ${t.replace(/\f/g, '')}`));
+	const vectors = await embed(texts.map((t) => documentPrompt(item.title, t)));
 	const pages = item.paged ? ranges.map((r) => pageAt(item.content, r.start)) : [];
 	ensureVectorTable(vectors[0].length);
 

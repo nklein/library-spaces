@@ -113,4 +113,28 @@ Things to know:
 
 ## Changing the embedding model
 
-TO BE WRITTEN SOON
+Vectors from different embedding models can't be compared, so changing `EMBED_MODEL` means making
+every vector again. The library remembers which model it used. If you start it with a different
+one (or the same model under another name), it stops and says something like:
+
+```
+The EMBED_MODEL changed from embeddinggemma:latest to nomic-embed-text:latest.
+This requires re-indexing everything in your library with the new model.
+If you don't want to do this, please restore the EMBED_MODEL embeddinggemma:latest.
+If you do want to do this, restart with the following environment variable set:
+
+    EMBED_MODEL_CHANGE_CONFIRM="3f9c2a71b0de"
+```
+
+It first checks that the new model answers. If it doesn't (it isn't fetched yet, or its
+server can't be reached), it says why instead and gives no code.
+
+- **To go back,** set `EMBED_MODEL` to the old model again. Nothing has changed.
+- **To go ahead,** add that line to `.env` and start the library again. Your spaces, tags, and
+  everything else stay as they are. What's already indexed is embedded again with the new model,
+  in the background: nothing is downloaded or described again. The Controls page shows how far it
+  has gotten. Until it's done, search by meaning only finds what's been done so far.
+
+The code only confirms the change it was printed for, so leaving it in `.env` afterwards is
+harmless. In Docker, the message is in `docker compose logs app`, and the container keeps
+restarting, with the same code, until you choose.

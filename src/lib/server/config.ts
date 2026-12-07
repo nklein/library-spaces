@@ -9,6 +9,7 @@ import {
 	EMBED_API_KEY,
 	EMBED_BASE_URL,
 	EMBED_MODEL,
+	EMBED_MODEL_CHANGE_CONFIRM,
 	OLLAMA_API_KEY,
 	OLLAMA_HOST
 } from '$app/env/private';
@@ -36,7 +37,11 @@ function server(prefix: string, apiName: string, baseUrl: string, apiKey: string
 }
 
 export const config = {
-	embed: { ...server('EMBED', EMBED_API, EMBED_BASE_URL, EMBED_API_KEY), model: EMBED_MODEL },
+	embed: {
+		...server('EMBED', EMBED_API, EMBED_BASE_URL, EMBED_API_KEY),
+		model: EMBED_MODEL,
+		changeConfirm: EMBED_MODEL_CHANGE_CONFIRM
+	},
 	chat: {
 		...server('CHAT', CHAT_API, CHAT_BASE_URL, CHAT_API_KEY),
 		model: CHAT_MODEL,
