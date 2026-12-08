@@ -74,6 +74,15 @@ db.exec(`
 		FOREIGN KEY (space_id, from_item) REFERENCES space_cards(space_id, item_id) ON DELETE CASCADE,
 		FOREIGN KEY (space_id, to_item) REFERENCES space_cards(space_id, item_id) ON DELETE CASCADE
 	);
+	-- Descriptions of cover images (front matter "cover"), by where the image is: an http(s) URL,
+	-- or "<tree>:<path>". Kept apart from items so re-indexing a file doesn't describe its cover
+	-- again, and items sharing a cover share one. "error" says why one couldn't be described.
+	CREATE TABLE IF NOT EXISTS cover_descriptions (
+		ref          TEXT PRIMARY KEY,
+		text         TEXT,
+		error        TEXT,
+		described_at TEXT NOT NULL DEFAULT (datetime('now'))
+	);
 `);
 
 // Columns added after the first release; add them to existing databases.

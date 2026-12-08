@@ -42,7 +42,11 @@ The server watches both trees, everywhere except inside symlinked folders.
   *and* edited is found again by its `space:` slug (see
   [FILE-FORMATS.md](FILE-FORMATS.md#space-files)).
 - **Deleted files** aren't removed from the index. Their items are hidden and not counted until
-  the files come back or turn up elsewhere; they stay on their spaces meanwhile.
+  the files come back or turn up elsewhere; they stay on their spaces meanwhile. The Controls
+  page lists them, to forget for good.
+- **Cover images**, once describing them is turned on (see
+  [SEARCHING.md](SEARCHING.md#cover-images)), are described a minute after files stop coming in,
+  one at a time, after any other indexing.
 - **Folders** come and go with the directories (see [DETAILS.md](DETAILS.md#library)).
 - **Index rules:** when they change (on the Controls page or by editing `data/index-rules.txt`),
   newly excluded items are taken out of the index, and newly included files are indexed.

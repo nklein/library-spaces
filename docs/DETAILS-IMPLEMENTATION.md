@@ -28,6 +28,10 @@ and `src/lib/components/SpaceView.svelte` for the canvas.
 - **A link's front matter** is a chunk of its own, with `ord` -1 (`FIELDS_ORD`), so it can be
   replaced alone when only the front matter changes. A new title re-embeds every chunk (each
   vector includes the title), from the page text kept in `items.content`.
+- **A cover's description** is a chunk of its own too, with `ord` -2 (`COVER_ORD`), made from
+  `cover_descriptions` (keyed by the cover's URL or `<tree>:<path>`), so indexing never waits on
+  describing it. `covers.ts` describes covers; the pass in `sync.ts` runs while the `meta`
+  `describe_covers` is `1`, an item per turn of the queue.
 - **Spaces:** each `.space` file is an item (kind `space`); the `spaces` table ties it to its
   canvas by `item_id`, with its `slug` and its view (`scale`, `center_x`, `center_y`). Cards and
   arrows are in `space_cards` and `space_arrows`. A space's name is its item's title.

@@ -37,6 +37,21 @@ answers the question from them.
 
 What each kind is and how it's shown is in [FILE-FORMATS.md](FILE-FORMATS.md).
 
+### Cover images
+
+An item's cover image (its front matter `cover`) can be indexed too: the chat model describes
+it, and the description is searched with the item, so a book is found by what's on its cover.
+This is off until you turn it on with "Describe covers" on the Controls page, because it keeps
+the model busy for a long time: about ten seconds a cover on an Apple M3, so hours for a library
+of books. It works in the background, one cover at a time, after any other indexing, and then
+keeps up with new files. "Stop describing covers" stops it; what's described stays indexed.
+
+- **Descriptions are kept** by where the cover is (its URL, or its path), so re-indexing a file
+  doesn't describe its cover again, and items with the same cover share one description.
+- **A cover that's an image in the library** uses that image's description.
+- **Nothing of the image is kept.** One that can't be fetched or read is counted on the Controls
+  page and not tried again.
+
 Some things have nothing indexed, or not what you might expect:
 
 - **Scanned PDFs** have no text to index: there's no OCR.

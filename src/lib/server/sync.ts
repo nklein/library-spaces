@@ -5,7 +5,7 @@ import type { Item, Tree } from '#lib/types.ts';
 import { config } from './config';
 import { db, deleteItem, ensureVectorTable, getItem, getItemByPath, getMeta, hasVectorTable, setMeta } from './db';
 import {
-	MAX_READ_BYTES, addItem, detectKind, documentPrompt, indexFetchedLink, indexFile, looksBinary, markIndexFailed, readItemFile, sha256,
+	MAX_READ_BYTES, addItem, coverRef, detectKind, documentPrompt, indexFetchedLink, indexFile, looksBinary, markIndexFailed, readItemFile, sha256, syncCoverChunk,
 	UnsupportedFileError
 } from './ingest';
 import { embed, ModelError } from './models';
@@ -13,6 +13,7 @@ import { fetchUrl, htmlToText, linkFileName, linkFileText, pageIcon, parseLinkFi
 import { inTree, locateFile, paths, shownPath, TREES, within } from './paths';
 import { adoptMovedSpace, isSpaceFile, syncSpaceFile } from './spacefiles';
 import { excludesEntry, explain, onRulesChanged, rules, watchRules } from './rules';
+import { describeCover, itemsNeedingCovers } from './covers';
 
 /**
  * Keeps the index in step with data/managed and data/unmanaged: put files and folders in
@@ -76,8 +77,18 @@ const state = {
 	/** The Controls page's "Retry all": how far it got, and why it stopped early, if it did. */
 	retryAll: null as null | { running: boolean; total: number; done: number; stopped: string | null },
 	/** Re-embedding chunks that have no vectors (after the embedding model changed). */
-	reembed: null as null | ReembedStatus
+	reembed: null as null | ReembedStatus,
+	/** Describing cover images (see covers.ts): the current or last pass. */
+	covers: null as null | CoverStatus
 };
+
+export interface CoverStatus {
+	running: boolean;
+	total: number;
+	done: number;
+	/** Why it stopped early (the model server failed); it tries again after a while. */
+	stopped: string | null;
+}
 
 export interface ReembedStatus {
 	running: boolean;
@@ -91,6 +102,7 @@ export interface ReembedStatus {
 }
 
 function record(e: Omit<SyncEvent, 'at'>) {
+	if (e.status === 'ingested') scheduleCovers(); // a new or changed file may have a cover
 	state.recent.unshift({ ...e, at: new Date().toISOString() });
 	state.recent.length = Math.min(state.recent.length, 50);
 	console.log(`[files] ${e.status} ${e.path}${e.message ? `: ${e.message}` : ''}`);
@@ -618,6 +630,95 @@ export function startSync() {
 	serialize(retryFailuresWithoutItems).catch((e) => console.error('[files] retrying failures failed:', e));
 	// Last, so files changed while the server was stopped are re-indexed (with vectors) first.
 	serialize(async () => startReembedding()).catch((e) => console.error('[embed] re-embedding failed:', e));
+	// After that: describing covers is the slowest, and least needed, work there is.
+	serialize(async () => startCovers()).catch((e) => console.error('[covers] describing covers failed:', e));
+}
+
+// ---- Describing covers ----
+
+const COVERS_META = 'describe_covers';
+/** How long after a file is indexed to look for new covers: an import of many files settles first. */
+const COVERS_SETTLE_MS = 60_000;
+const COVERS_RETRY_MS = 5 * 60_000;
+let coversTimer: ReturnType<typeof setTimeout> | null = null;
+/** Bumped to stop a pass in progress (its next step sees it). */
+let coversRun = 0;
+
+/** Whether covers are being described: off until turned on from the Controls page. */
+export const describingCovers = () => getMeta(COVERS_META) === '1';
+
+/** Turn describing covers on (it starts now, and keeps up with new files) or off (it stops). */
+export function setDescribingCovers(on: boolean) {
+	setMeta(COVERS_META, on ? '1' : '0');
+	coversRun++;
+	if (coversTimer) clearTimeout(coversTimer);
+	coversTimer = null;
+	if (state.covers?.running) state.covers.running = false;
+	if (on) serialize(async () => startCovers()).catch((e) => console.error('[covers] describing covers failed:', e));
+}
+
+function scheduleCovers() {
+	if (!describingCovers() || state.covers?.running) return;
+	if (coversTimer) clearTimeout(coversTimer);
+	coversTimer = setTimeout(() => {
+		coversTimer = null;
+		void serialize(async () => startCovers());
+	}, COVERS_SETTLE_MS);
+}
+
+/**
+ * Describe the covers that need it, an item at a time, each as its own turn in the queue so new
+ * and changed files aren't kept waiting behind it.
+ */
+function startCovers() {
+	if (!describingCovers() || state.covers?.running) return;
+	const ids = itemsNeedingCovers();
+	if (!ids.length) return;
+	const run = ++coversRun;
+	const status: CoverStatus = { running: true, total: ids.length, done: 0, stopped: null };
+	state.covers = status;
+	console.log(`[covers] describing the covers of ${ids.length} items`);
+	const step = (i: number) => {
+		if (run !== coversRun) return; // turned off, or turned on again (a new pass took over)
+		if (i >= ids.length) {
+			status.running = false;
+			console.log(`[covers] done: ${status.done} items`);
+			scheduleCovers(); // files indexed meanwhile
+			return;
+		}
+		serialize(async () => {
+			if (run !== coversRun) return;
+			const item = getItem(ids[i]);
+			const ref = item && !item.removed_at ? coverRef(item) : null;
+			if (!item || !ref) return;
+			state.current = `describing cover ${i + 1} of ${ids.length}`;
+			try {
+				const known = db.prepare(`SELECT 1 FROM cover_descriptions WHERE ref = ?`).get(ref);
+				if (!known) await describeCover(ref);
+				await syncCoverChunk(item.id);
+			} finally {
+				state.current = null;
+			}
+		}).then(
+			() => {
+				status.done++;
+				step(i + 1);
+			},
+			(e) => {
+				if (e instanceof ModelError) {
+					status.running = false;
+					status.stopped = message(e);
+					console.error(`[covers] stopped: ${message(e)}. Trying again in five minutes.`);
+					coversTimer = setTimeout(() => void serialize(async () => startCovers()), COVERS_RETRY_MS);
+					return;
+				}
+				console.error(`[covers] item ${ids[i]} failed:`, e);
+				status.done++;
+				step(i + 1);
+			}
+		);
+	};
+	step(0);
 }
 
 // ---- Re-embedding ----
@@ -995,6 +1096,7 @@ export function syncStatus() {
 		lastSync: state.lastSync,
 		reconcile: state.reconcile,
 		retryAll: state.retryAll,
-		reembed: state.reembed
+		reembed: state.reembed,
+		covers: { on: describingCovers(), ...state.covers }
 	};
 }

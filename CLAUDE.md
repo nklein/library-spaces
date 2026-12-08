@@ -24,6 +24,8 @@ plus "spaces": infinite canvases for arranging cards. Behaviour is documented in
     queue (one thing at a time: Ollama handles one request per model).
   - `rules.ts` — `data/index-rules.txt` parsing, watching, saving.
   - `folders.ts` — folder items (empty folders, folder cards), removing/restoring whole folders.
+  - `covers.ts` — describing cover images (front matter `cover`) for the index, in the background
+    when turned on from Controls (the pass is in `sync.ts`).
   - `search.ts` — hybrid retrieval (keyword lines via FTS5 + embeddings) and streamed answers.
   - `spaces.ts` — spaces, cards, arrows; `applySpaceOp` handles the canvas's saves.
   - `spacefiles.ts` — spaces' `.space` files (each space's item: title, tags, description,

@@ -129,6 +129,45 @@ interface NewItem {
  */
 export const FIELDS_ORD = -1;
 
+/**
+ * The chunk holding a description of the item's cover image has this `ord`. It's made from
+ * cover_descriptions (see covers.ts, which describes covers in the background), so indexing never
+ * waits on describing a cover.
+ */
+export const COVER_ORD = -2;
+
+/**
+ * Where an item's cover is, as cover_descriptions keys it: the URL, or "<tree>:<path from the top
+ * of the tree>" for a path (relative to the item's folder, or from the top with a leading "/").
+ */
+export function coverRef(item: Pick<Item, 'cover' | 'tree' | 'file_path'>): string | null {
+	const cover = item.cover;
+	if (!cover) return null;
+	if (/^https?:\/\//i.test(cover)) return cover;
+	if (!item.file_path) return null;
+	const folder = item.file_path.split('/').slice(0, -1);
+	const path = cover.startsWith('/') ? cover.slice(1) : [...folder, cover].join('/');
+	return `${item.tree ?? 'managed'}:${path}`;
+}
+
+/** The text indexed for an item's cover, if it has been described. */
+function coverText(item: Pick<Item, 'cover' | 'tree' | 'file_path'>): string {
+	const ref = coverRef(item);
+	const row = ref
+		? (db.prepare(`SELECT text FROM cover_descriptions WHERE ref = ?`).get(ref) as { text: string | null } | undefined)
+		: undefined;
+	return row?.text ? `Cover image: ${row.text}` : '';
+}
+
+/** Bring an item's cover chunk up to date with its cover and cover_descriptions. */
+export async function syncCoverChunk(id: number) {
+	const item = db.prepare(`SELECT title, cover, tree, file_path, removed_at FROM items WHERE id = ?`).get(id) as
+		| (Pick<Item, 'title' | 'cover' | 'tree' | 'file_path'> & { removed_at: string | null })
+		| undefined;
+	if (!item) return;
+	await setOwnChunk(id, COVER_ORD, item.title, item.removed_at ? '' : coverText(item));
+}
+
 /** What's embedded for a chunk: EmbeddingGemma's document prompt format, harmless for other models. */
 export const documentPrompt = (title: string, text: string) => `title: ${title} | text: ${text.replace(/\f/g, '')}`;
 
@@ -196,7 +235,9 @@ export async function addItem(item: NewItem, replaceId?: number): Promise<number
 		}
 		return itemId;
 	});
-	return tx();
+	const id = tx();
+	await syncCoverChunk(id);
+	return id;
 }
 
 /**
@@ -376,7 +417,8 @@ async function indexLinkFile(
 					existing.id
 				);
 			updateLinkFields(existing.id, fields, existing.title);
-			await setFieldsChunk(existing.id, fields.title || existing.title, fields.fields);
+			await setOwnChunk(existing.id, FIELDS_ORD, fields.title || existing.title, fields.fields);
+			await syncCoverChunk(existing.id); // the cover may have changed
 			return existing.id;
 		}
 	}
@@ -413,7 +455,7 @@ async function withTempFile<T>(bytes: Uint8Array, ext: string, work: (path: stri
 }
 
 /** A fetched image's description, as a local image's is made. */
-async function describeFetchedImage(bytes: Uint8Array, type: string): Promise<string> {
+export async function describeFetchedImage(bytes: Uint8Array, type: string): Promise<string> {
 	if (/svg/i.test(type)) return describeSvg(bytes);
 	if (/^image\/(png|jpeg|gif|webp)\b/i.test(type)) return describeImage(bytes);
 	// Others (AVIF, HEIC, TIFF, BMP): made a PNG for the model, with ImageMagick.
@@ -431,12 +473,12 @@ async function describeFetchedImage(bytes: Uint8Array, type: string): Promise<st
 }
 
 /**
- * Replace a link's front matter chunk (see FIELDS_ORD), if its text changed: the page's chunks
- * stay as they are. Empty front matter leaves none.
+ * Replace one of an item's own chunks (front matter, cover: see FIELDS_ORD and COVER_ORD), if its
+ * text changed; the rest stay as they are. Empty text leaves none.
  */
-async function setFieldsChunk(id: number, title: string, text: string) {
+async function setOwnChunk(id: number, ord: number, title: string, text: string) {
 	const fields = text.trim();
-	const old = db.prepare(`SELECT id, text FROM chunks WHERE item_id = ? AND ord = ?`).all(id, FIELDS_ORD) as {
+	const old = db.prepare(`SELECT id, text FROM chunks WHERE item_id = ? AND ord = ?`).all(id, ord) as {
 		id: number;
 		text: string;
 	}[];
@@ -452,7 +494,7 @@ async function setFieldsChunk(id: number, title: string, text: string) {
 		if (!fields) return;
 		const { lastInsertRowid: chunkId } = db
 			.prepare(`INSERT INTO chunks (item_id, ord, text, start, end, page) VALUES (?, ?, ?, NULL, NULL, NULL)`)
-			.run(id, FIELDS_ORD, fields);
+			.run(id, ord, fields);
 		db.prepare(`INSERT INTO chunks_fts (rowid, text) VALUES (?, ?)`).run(chunkId, fields);
 		db.prepare(`INSERT INTO vec_chunks (chunk_id, embedding) VALUES (?, ?)`).run(
 			BigInt(chunkId),
@@ -520,7 +562,8 @@ async function unindexedLink(url: string, why: string, f: LinkFields, replaceId?
 		return replaceId;
 	})();
 	setItemTags(id, f.fileTags, true);
-	await setFieldsChunk(id, f.title || url, f.fields);
+	await setOwnChunk(id, FIELDS_ORD, f.title || url, f.fields);
+	await syncCoverChunk(id);
 	return id;
 }
 

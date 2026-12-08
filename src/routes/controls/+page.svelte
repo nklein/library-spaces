@@ -117,6 +117,44 @@
 	{/if}
 </section>
 
+<section class="covers" id="covers">
+	<h2>Cover images</h2>
+	<form method="POST" action="?/covers" class="card result" use:enhance>
+		<p>
+			{#if data.covers.on}
+				Describing cover images:
+				{#if data.covers.running}
+					{data.covers.done} of {data.covers.total} done.
+				{:else if data.covers.stopped}
+					<span class="error">stopped: {data.covers.stopped}. It tries again in a few minutes.</span>
+				{:else if data.covers.waiting}
+					{data.covers.waiting} waiting.
+				{:else}
+					all done; new ones are described as files come in.
+				{/if}
+			{:else}
+				Cover images aren't being described.
+			{/if}
+			<span class="muted small">
+				{data.covers.described} described{#if data.covers.failed}, {data.covers.failed} couldn't be{/if}{#if data.covers.waiting && !data.covers.running},
+					{data.covers.waiting} not yet{/if}.
+			</span>
+		</p>
+		<p class="muted small">
+			With this on, the chat model describes each item's cover (its front matter <code>cover</code>),
+			and the description is indexed with the item, so search finds it by what's on its cover. It
+			works in the background, one cover at a time, after any other indexing, but it keeps the model
+			busy: about ten seconds a cover on an Apple M3, so a few hours for a thousand. Nothing of the
+			images is kept.
+		</p>
+		<input type="hidden" name="on" value={data.covers.on ? '0' : '1'} />
+		<button class={data.covers.on ? 'secondary' : ''}>{data.covers.on ? 'Stop describing covers' : 'Describe covers'}</button>
+		{#if data.covers.running}
+			<button type="button" class="secondary" onclick={() => invalidateAll()}>Refresh</button>
+		{/if}
+	</form>
+</section>
+
 <section class="pending" id="pending">
 	<h2>Waiting to be indexed</h2>
 	{#if data.retryAll?.running}

@@ -3,7 +3,8 @@ import { existsSync } from 'node:fs';
 import { lstat, unlink } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { db, deleteItem, getItem, getItemByPath, listRemovedItems } from '#lib/server/db.ts';
-import { pendingRetries, reconcileNow, retryPending, syncStatus } from '#lib/server/sync.ts';
+import { pendingRetries, reconcileNow, retryPending, setDescribingCovers, syncStatus } from '#lib/server/sync.ts';
+import { coverCounts } from '#lib/server/covers.ts';
 import {
 	explain,
 	forgetRemovedPath,
@@ -148,6 +149,7 @@ export const load: PageServerLoad = async () => ({
 	pending: pending(),
 	retryAll: syncStatus().retryAll,
 	reembed: syncStatus().reembed,
+	covers: { ...syncStatus().covers, ...coverCounts() },
 	rules: rulesStatus(),
 	reconcile: syncStatus().reconcile,
 	...(await (async () => {
@@ -292,5 +294,11 @@ export const actions: Actions = {
 	/** Try every file the model server failed on again (in the background). */
 	retry: async () => {
 		return { action: 'retry' as const, retrying: retryPending() };
+	},
+	/** Turn describing cover images on or off (see covers.ts). */
+	covers: async ({ request }) => {
+		const on = (await request.formData()).get('on') === '1';
+		setDescribingCovers(on);
+		return { action: 'covers' as const, on };
 	}
 };
