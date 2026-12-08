@@ -47,6 +47,11 @@ export type UndoRecord =
 	  }
 	/** An item removed from the library (from its item page). */
 	| { kind: 'removeItem'; item: number; title: string }
+	/**
+	 * A paste (⌘V): the cards it put on the space, the arrows it added, and the space's tags before,
+	 * if it added any.
+	 */
+	| { kind: 'paste'; space: number; cards: number[]; arrows: number[]; tags?: string[] }
 	/** Cards and arrows deleted from a space (Delete or ⌘X), as they were. */
 	| { kind: 'delete'; space: number; cards: SpaceCard[]; arrows: SpaceArrow[] }
 	/** A folder removed from the library; `back` is the library page it was removed from. */
@@ -116,6 +121,18 @@ const arrowsTouching = (spaceId: number, ids: number[]) =>
 			 AND (from_item IN (SELECT value FROM json_each(?)) OR to_item IN (SELECT value FROM json_each(?)))`
 		)
 		.all(spaceId, JSON.stringify(ids), JSON.stringify(ids)) as SpaceArrow[];
+
+/**
+ * After a paste: the record to take off the cards it put on and the arrows it added, and to put
+ * back the space's tags (`tags`, as they were before) if it changed them.
+ */
+export function recordPaste(spaceId: number, cards: number[], arrows: number[], tags?: string[]): string | undefined {
+	if (!cards.length && !arrows.length && !tags) return undefined;
+	return seal({ kind: 'paste', space: spaceId, cards, arrows, ...(tags ? { tags } : {}) });
+}
+
+/** A space's tags added in the app, for a record of them before a change. */
+export const spaceTagsBefore = (spaceId: number) => spaceTags(spaceId);
 
 /**
  * Before cards and arrows are deleted from a space: the record to put them back, with the arrows
@@ -274,6 +291,8 @@ export async function undo(sealed: unknown): Promise<Undone> {
 			return { message: undoItemSpaces(r) };
 		case 'delete':
 			return { message: undoDelete(r), space: spaceNow(r.space) };
+		case 'paste':
+			return { message: undoPaste(r), space: spaceNow(r.space) };
 		case 'removeItem': {
 			// Brought back only as it was: not if it's been deleted for good or its file is gone
 			// (an empty item with an error wouldn't be what was removed).
@@ -397,6 +416,36 @@ function undoDelete(r: Extract<UndoRecord, { kind: 'delete' }>): string {
 	const parts = [back > 0 && plural(back, 'card'), arrows > 0 && plural(arrows, 'arrow')].filter(Boolean);
 	const note = outNote(removed.size, gone.size);
 	return parts.length ? `Put back ${parts.join(' and ')}.${note}` : `Nothing to put back.${note}`;
+}
+
+function undoPaste(r: Extract<UndoRecord, { kind: 'paste' }>): string {
+	const s = r.space;
+	let cards = 0;
+	let arrows = 0;
+	let tags = '';
+	db.transaction(() => {
+		// Arrows first: those to the cards coming off go with them anyway, and shouldn't count twice.
+		const arrow = db.prepare(`DELETE FROM space_arrows WHERE id = ? AND space_id = ?`);
+		for (const id of r.arrows) arrows += arrow.run(id, s).changes;
+		const card = db.prepare(`DELETE FROM space_cards WHERE space_id = ? AND item_id = ?`);
+		for (const id of r.cards) cards += card.run(s, id).changes;
+		const arrowsOf = db.prepare(`DELETE FROM space_arrows WHERE space_id = ? AND (from_item = ? OR to_item = ?)`);
+		for (const id of r.cards) arrowsOf.run(s, id, id);
+		if (r.tags) {
+			const item = spaceItemId(s);
+			if (item) {
+				const now = ownTags(item);
+				setItemTags(item, r.tags, false);
+				const has = new Set(r.tags.map((t) => t.toLowerCase()));
+				const off = now.filter((t) => !has.has(t.toLowerCase()));
+				if (off.length) tags = `the ${off.length === 1 ? 'tag' : 'tags'} ${off.map((t) => `“${t}”`).join(', ')}`;
+			}
+		}
+	})();
+	const parts = [cards > 0 && plural(cards, 'card'), arrows > 0 && plural(arrows, 'arrow'), tags].filter(Boolean) as string[];
+	if (!parts.length) return 'Nothing to take off: the paste was already undone.';
+	const list = parts.length > 2 ? `${parts.slice(0, -1).join(', ')}, and ${parts.at(-1)}` : parts.join(' and ');
+	return `Undid the paste: took off ${list}.`;
 }
 
 function undoPanel(r: PanelRecord): string {

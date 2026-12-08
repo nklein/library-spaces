@@ -384,7 +384,12 @@
 		// Catching up leaves the name and tags alone while they're being edited; an undo doesn't.
 		if (undone || !(detailsOpen && now.id === current)) {
 			store[now.id].info = { ...store[now.id].info, name: now.name, tags: now.tags, fileTags: now.fileTags };
-			if (now.id === current) info = store[now.id].info;
+			if (now.id === current) {
+				info = store[now.id].info;
+				// Tags taken off (undoing a paste, say) aren't selected any more.
+				const tags = new Set(now.tags.map((t) => t.toLowerCase()));
+				for (const t of selectedTags) if (!tags.has(t)) selectedTags.delete(t);
+			}
 		}
 	}
 
@@ -686,10 +691,11 @@
 	 * too). Arrows come along where both their cards are now here and aren't joined that way yet.
 	 */
 	async function pasteClip(clip: Clip) {
-		// Tags the space hasn't got yet become its tags (one undoable change, like typing them).
+		// Tags the space hasn't got yet become its tags: saved with the paste, so ⌘Z undoes both.
 		const have = new Set(info.tags.map((t) => t.toLowerCase()));
 		const newTags = (clip.tags ?? []).filter((t) => !have.has(t.toLowerCase()));
-		if (newTags.length) setTags([...ownTags, ...newTags]);
+		if (newTags.length)
+			info.tags = [...info.tags, ...newTags].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
 		const pastedTags = () => (clip.tags ?? []).forEach((t) => selectedTags.add(t.toLowerCase()));
 		const cards = clip.cards.filter((c) => itemById.has(c.item_id));
 		if (!cards.length) {
@@ -697,6 +703,7 @@
 				select([], false);
 				pastedTags();
 			}
+			if (newTags.length) savePaste([], [], newTags);
 			return;
 		}
 		const fresh = cards.filter((c) => !inSpace.has(c.item_id));
@@ -764,8 +771,8 @@
 		arrows.push(...shown);
 		select(cards.map((c) => c.item_id), false);
 		pastedTags();
-		if (!made.length && !shown.length) return;
-		const { arrow_ids } = await send({ op: 'paste', cards: made, arrows: newArrows });
+		if (!made.length && !shown.length && !newTags.length) return;
+		const arrow_ids = await savePaste(made, newArrows, newTags);
 		// Give the arrows their saved ids, and drop any the server didn't add.
 		const ids = new Map(shown.map((a, n) => [a.id, arrow_ids?.[n] ?? null]));
 		arrows = arrows.flatMap((a) => {
@@ -773,6 +780,19 @@
 			const id = ids.get(a.id);
 			return id ? [{ ...a, id }] : [];
 		});
+	}
+
+	/** Save a paste, keeping its record for ⌘Z; the new arrows' ids. */
+	async function savePaste(cards: SpaceCard[], pasted: PastedArrow[], tags: string[]) {
+		const where = `space:${current}`;
+		let got: (number | null)[] | undefined;
+		undoQueue = undoQueue.then(async () => {
+			const { arrow_ids, undo } = await send({ op: 'paste', cards, arrows: pasted, tags });
+			keepUndo(where, undo);
+			got = arrow_ids;
+		});
+		await undoQueue;
+		return got;
 	}
 
 	/** Cards drawn overlapping the canvas rectangle between two corners. */

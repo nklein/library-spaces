@@ -13,7 +13,7 @@ import {
 	type Tree
 } from '#lib/types.ts';
 import { cleanTags } from '#lib/tags.ts';
-import { recordDelete, recordMove, recordPanelAdd, recordPanelRemove, recordSpaceTags } from './undo';
+import { recordDelete, recordMove, recordPanelAdd, recordPanelRemove, recordPaste, recordSpaceTags, spaceTagsBefore } from './undo';
 import { CARD_WIDTH, DEFAULT_HEIGHT, freeSpot } from '#lib/spots.ts';
 
 type SpaceRow = Omit<Space, 'tags' | 'fileTags' | 'editable'> & { tree: Tree | null; file_path: string | null };
@@ -242,6 +242,9 @@ function paste(spaceId: number, cards: SpaceCard[], arrows: PastedArrow[]): (num
 		});
 	})();
 }
+/** The items with cards on a space. */
+const cardsOn = (spaceId: number) =>
+	db.prepare(`SELECT item_id FROM space_cards WHERE space_id = ?`).pluck().all(spaceId) as number[];
 const ids = (v: unknown): number[] =>
 	Array.isArray(v) && v.every((n) => Number.isInteger(n)) ? (v as number[]) : [];
 
@@ -344,7 +347,24 @@ export function applySpaceOp(
 		case 'newSpace':
 			return { id: newSpace(cleanName(op.name), op.view, op.cards, op.arrows, cleanTags(op.tags ?? [])) };
 		case 'paste':
-			return { arrow_ids: paste(spaceId, op.cards, op.arrows) };
+			return db.transaction(() => {
+				const space = getSpace(spaceId);
+				if (!space) throw new Error('No such space.');
+				// The cards it puts on (not those already here, which stay put): undoing takes these off.
+				const before = new Set(cardsOn(spaceId));
+				const arrow_ids = paste(spaceId, op.cards, op.arrows);
+				const added = (Array.isArray(op.cards) ? op.cards : []).map((c) => c.item_id).filter((id) => !before.has(id));
+				// Tags it hasn't got, as tags added in the app.
+				const has = new Set(space.tags.map((t) => t.toLowerCase()));
+				const newTags = cleanTags(op.tags ?? []).filter((t) => !has.has(t.toLowerCase()));
+				let tagsBefore: string[] | undefined;
+				if (newTags.length) {
+					tagsBefore = spaceTagsBefore(spaceId);
+					setItemTags(space.item_id, [...tagsBefore, ...newTags], false);
+				}
+				const undo = recordPaste(spaceId, [...new Set(added)], arrow_ids.filter((id): id is number => id !== null), tagsBefore);
+				return { arrow_ids, undo };
+			})();
 		case 'visited':
 			rememberLibraryPage(`space=${encodeURIComponent(getSpace(spaceId)?.slug ?? String(spaceId))}`, spaceId);
 			return {};

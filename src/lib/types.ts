@@ -195,10 +195,11 @@ export type SpaceOp =
 	/** This space was opened (with the dial, which doesn't reload the page): remember it. */
 	| { op: 'visited' }
 	/**
-	 * Cards and arrows pasted from another space (or this one). Cards already on the space stay
-	 * where they are. Returns the new arrows' ids, null for those not added.
+	 * Cards and arrows pasted from another space (or this one), and tags the space gets if it
+	 * hasn't got them. Cards already on the space stay where they are. Returns the new arrows' ids
+	 * (null for those not added) and the undo record.
 	 */
-	| { op: 'paste'; cards: SpaceCard[]; arrows: PastedArrow[] };
+	| { op: 'paste'; cards: SpaceCard[]; arrows: PastedArrow[]; tags?: string[] };
 
 /** An arrow as copied: between two copied cards, kept with its style and bend. */
 export type PastedArrow = Omit<SpaceArrow, 'id'>;

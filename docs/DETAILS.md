@@ -168,7 +168,8 @@ from one into the next.
 ⌘C copies the selected cards with their layout and the arrows between them, and the selected
 tags (⌘X does too, then takes the cards off the space; tags come off in the details panel). ⌘V
 puts the cards back where they were and selects them, and adds the tags to the space if it hasn't
-got them; ⌘Z takes those tags back off.
+got them. ⌘Z undoes the whole paste: it takes off the cards and arrows it added and the tags, and
+leaves cards that were already there.
 
 On another space, they keep those places if nothing's there and they're near that space's cards;
 otherwise they go near the middle of the view, clear of the cards there. On an empty space they
@@ -269,6 +270,8 @@ What it undoes:
 - **Delete (or ⌘X) of cards and arrows.** The cards come back where they were, with their arrows
   (⌘X's cards stay on the clipboard). Cards whose items have been removed from the library since
   aren't put back or moved back, and the note says how many.
+- **Paste (⌘V).** The cards and arrows it added come off, and tags it added to the space come off
+  too. Cards that were on the space already stay where they are.
 - **The 📁 panel.** Everything it puts on or takes off, from opening it to closing it, is one
   change: ⌘Z (with the panel open or after) takes the space back to the cards it had when the
   panel opened, those taken off coming back where they were, with their arrows. With the panel
