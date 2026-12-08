@@ -15,7 +15,7 @@ anything in the library and draw arrows between them, as in a mind map. But mind
 keep each canvas to itself. Here, spaces are connected: a dial moves between them, blending one
 into the next; a space can be a card on another space, and double-clicking it takes you there;
 and spaces sit in the library's folders beside everything else, tagged and searchable like the
-rest of your data.
+rest of your data. For more about spaces, see [SPACES.md](docs/SPACES.md).
 
 <img src="static/library-spaces.gif" alt="Moving around a space and from one space to another with the dial" width="800">
 
@@ -53,6 +53,7 @@ have access to it.
 
 ### More documentation
 
+- [SPACES.md](docs/SPACES.md): getting started with spaces.
 - [AI-MODELS.md](docs/AI-MODELS.md): what AI models are used for and how to use other ones.
 - [ENVIRONMENT.md](docs/ENVIRONMENT.md): every setting.
 - [BACKUPS.md](docs/BACKUPS.md): what's in the data folder and backing it up.

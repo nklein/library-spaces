@@ -127,7 +127,7 @@ Every item can have tags, shown and edited on its item page (not on cards, to ke
 
 Spaces are infinite canvases of cards, one shown at a time. Cards can be any items, folders, or
 other spaces, and arrows connect them. A dial on the right edge moves between spaces, blending
-from one into the next.
+from one into the next. For a short introduction, see [SPACES.md](SPACES.md).
 
 - **Each space is an item**, described by a [`.space` file](FILE-FORMATS.md#space-files): its
   name, tags, cover, and description.
