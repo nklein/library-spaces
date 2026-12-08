@@ -52,7 +52,7 @@
  */
 import { createHash } from 'node:crypto';
 import { mkdir, readdir, readFile, rename, rmdir, writeFile } from 'node:fs/promises';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 // ---- Arguments ----
@@ -65,7 +65,10 @@ const flag = (name) => {
 const limit = Number(flag('--limit') ?? Infinity);
 const covers = !flag('--no-covers');
 const details = !flag('--no-details');
-const [outDir, csvPath] = args;
+const [outDir, csvArg] = args;
+// The export, relative to where the command was typed: `npm run` runs scripts from the repository's
+// folder (INIT_CWD is where you were). The output folder is the script's own, so stays as it is.
+const csvPath = csvArg && resolve(process.env.INIT_CWD || process.cwd(), csvArg);
 // GOOGLE_BOOKS_KEY can be in the repository's .env (gitignored) rather than the environment.
 try {
 	process.loadEnvFile(join(dirname(fileURLToPath(import.meta.url)), '..', '.env'));

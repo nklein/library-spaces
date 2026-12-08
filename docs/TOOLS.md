@@ -49,6 +49,9 @@ npm run tool:storygraph <StoryGraphExport.csv>   # into data/managed/books/story
 node tools/storygraph.mjs <out-dir> <StoryGraphExport.csv> [--limit N] [--no-covers] [--no-details]
 ```
 
+The export's path is relative to the folder you're in, even with `npm run` (which works from any
+folder in the repository).
+
 - **One file per book:** front matter with the title, authors, ISBN, status, dates, rating, tags,
   links to StoryGraph and Open Library, and more; the review, if any, as the body. Every book is
   tagged `storygraph` and `book`, besides its own tags.
@@ -84,12 +87,23 @@ and `--no-open` opens none), then asks for the image's URL: an image address, a 
 result link, or a `data:` URL. The image is saved in `<cover-art-dir>` and becomes the book's
 cover. Enter skips a book, and `q` stops.
 
-To pick new covers for particular books, whether or not they already have one, give their files'
-paths under `<storygraph-dir>`. Only those books are gone through:
+To pick new covers for particular books, whether or not they already have one, name their files.
+Only those books are gone through, in that order:
 
 ```sh
 npm run tool:pick-covers -- read/2024/05/the-complete-stories.md
 ```
+
+A book's file can be named in any of these ways:
+
+- **its path**, absolute or relative to the folder you're in (with `npm run`, where you typed the
+  command, not the repository);
+- **relative to `<storygraph-dir>`**, as above;
+- **as the library shows it**, from the top of the tree (`books/storygraph/read/…`);
+- **its file's name alone** (`the-complete-stories.md`, or without `.md`), if only one book has
+  it.
+
+Anything that isn't a book file in `<storygraph-dir>` is skipped with a warning saying why.
 
 Run the importer afterwards to write the covers into the books' files. Both folders must be in
 the same tree (`data/managed` or `data/unmanaged`). See
