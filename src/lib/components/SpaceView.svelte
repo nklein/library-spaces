@@ -672,7 +672,8 @@
 	/**
 	 * Put a clip's cards on this space, keeping their layout, on top, and selected. They go back
 	 * where they were on the space they came from; on another space, there too if that's clear and
-	 * near its other cards, else near the middle of the view, clear of the cards already here. Cards already here stay put (they're selected
+	 * near its other cards, else near the middle of the view, clear of the cards already here (on
+	 * an empty space, always the middle of the view: where they were elsewhere means nothing here). Cards already here stay put (they're selected
 	 * too). Arrows come along where both their cards are now here and aren't joined that way yet.
 	 */
 	async function pasteClip(clip: Clip) {
@@ -696,7 +697,7 @@
 				);
 			// Near the other cards: within three card widths of the box around them.
 			const near = () => {
-				if (!rects.length) return true;
+				if (!rects.length) return false;
 				const m = 3 * CARD_WIDTH;
 				const l = Math.min(...rects.map((r) => r.x)) - m;
 				const t = Math.min(...rects.map((r) => r.y)) - m;
@@ -717,10 +718,16 @@
 				const [i, j] = steps.find(([i, j]) => clear(ox + i * sx, oy + j * sy, gap)) ?? [0, 0];
 				return { dx: ox + i * sx, dy: oy + j * sy };
 			}
-			// Crowded spaces push the group away from the middle: bring it into view if it isn't.
+			// Crowded spaces push the group away from the middle: bring it into view if it isn't. The
+			// hyperbolic view draws the whole plane, so there "in view" means near the middle of the
+			// disc, where cards are drawn at a readable size.
 			const corner = toScreen({ x: left + at.dx, y: top + at.dy });
 			const far = toScreen({ x: left + at.dx + w, y: top + at.dy + h });
-			if (corner.x < 0 || corner.y < 0 || far.x > width || far.y > height) {
+			const offCentre = (p: Point) => Math.hypot(p.x - width / 2, p.y - height / 2) > alpha() * 0.6;
+			if (
+				corner.x < 0 || corner.y < 0 || far.x > width || far.y > height ||
+				(hyperbolic && (offCentre(corner) || offCentre(far)))
+			) {
 				view = { ...view, cx: left + at.dx + w / 2, cy: top + at.dy + h / 2 };
 				saveViewSoon();
 			}

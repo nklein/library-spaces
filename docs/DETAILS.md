@@ -161,7 +161,9 @@ from one into the next.
 takes them off the space). ⌘V puts them back where they were and selects them.
 
 On another space, they keep those places if nothing's there and they're near that space's cards;
-otherwise they go near the middle of the view, clear of the cards there. Cards already on that
+otherwise they go near the middle of the view, clear of the cards there. On an empty space they
+always go in the middle of the view. If they end up out of view (or, in the hyperbolic view, out
+toward the rim), the view moves to them. Cards already on that
 space stay where they are, though arrows to them are added. Pasting anywhere else gives the
 cards' titles and links as text.
 
