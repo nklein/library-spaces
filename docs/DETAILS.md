@@ -102,8 +102,8 @@ Every item can have tags, shown and edited on its item page (not on cards, to ke
 - **Clicking a tag** opens the Grid of the item's folder, showing what has it, there and below.
   The breadcrumbs widen it.
 - **Filtering:** Grid, List, and By type filter by tags ("Filter by tag…", then "And tag…" to
-  narrow). They list the subfolders that have matches (with how many) and then every match at and
-  below the folder. The 📁 panel on a space does the same, and there ⌘A adds everything it shows
+  narrow). They list the folder's subfolders as always, each with how many matches it has (0 for
+  none), and then every match at and below the folder. The 📁 panel on a space does the same, and there ⌘A adds everything it shows
   (say, everything with the chosen tags) to the space. The tag menu is alphabetical.
 - **Guessed tags:** an item's page offers tags it probably should have ("Maybe", in dashed
   outlines), going by the items most like it in meaning: ✓ adds one (⌘Z takes it off again), ✕

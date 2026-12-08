@@ -199,14 +199,20 @@ export function libraryView(
 	const all = kind ? items.filter((i) => i.kind === kind) : items;
 	// Everything at or below the folder, by title, without folder items.
 	const below = byTitle(all.filter((i) => i.kind !== 'folder' && inside(folderOf(i), dir)));
-	if (tags.length) {
-		// Filtering by tag looks below the folder too, as without Folders: matches are usually
-		// spread over subfolders. Subfolders with matches lead on down, counting only those.
-		const matching = below.filter((i) => hasAllTags(i.tags, tags));
-		return { folders: browse(matching, dir).folders, items: matching, tagOptions: tagOptions(matching, tags) };
-	}
 	// Folders on disk show even when empty, but not when showing one type: only folders with it.
 	const { folders, items: here } = browse(all, dir, kind ? [] : dirs);
+	if (tags.length) {
+		// Filtering by tag looks below the folder too, as without Folders: matches are usually
+		// spread over subfolders. The subfolders still all show, so the folder looks the same,
+		// but each counts only its matches (0 for none).
+		const matching = below.filter((i) => hasAllTags(i.tags, tags));
+		const counts = new Map(browse(matching, dir).folders.map((f) => [f.name, f.count]));
+		return {
+			folders: folders.map((f) => ({ ...f, count: counts.get(f.name) ?? 0 })),
+			items: matching,
+			tagOptions: tagOptions(matching, tags)
+		};
+	}
 	// Without Folders, everything below is listed, and the folder's subfolders still lead on down.
 	return { folders, items: flat ? below : here, tagOptions: tagOptions(below, []) };
 }
