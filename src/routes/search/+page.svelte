@@ -7,6 +7,14 @@
 	type Phase = 'idle' | 'searching' | 'reading' | 'writing' | 'done' | 'stopped' | 'error';
 
 	let question = $state('');
+	/** Which form has the focus: the other form's button turns secondary, so Enter's target stands out. */
+	let active = $state<'search' | 'ask' | null>(null);
+	const track = (which: 'search' | 'ask') => ({
+		onfocusin: () => (active = which),
+		onfocusout: (e: FocusEvent) => {
+			if (!(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node | null) && active === which) active = null;
+		}
+	});
 	let phase = $state<Phase>('idle');
 	let answer = $state('');
 	let sources = $state<SearchHit[]>([]);
@@ -136,9 +144,9 @@
 <div class="cols">
 	<section>
 		<h2>Search</h2>
-		<form method="GET" class="bar">
+		<form method="GET" class="bar" {...track('search')}>
 			<input name="q" value={data.q} placeholder="Find things by meaning, or `exact names` in backticks…" />
-			<button>Search</button>
+			<button class:secondary={active === 'ask'}>Search</button>
 		</form>
 		{#if data.error}
 			<p class="error">{data.error}</p>
@@ -150,12 +158,24 @@
 
 	<section>
 		<h2>Ask your library</h2>
-		<form class="bar" onsubmit={ask}>
-			<input name="question" bind:value={question} placeholder="Ask a question…" />
+		<form class="bar ask" onsubmit={ask} {...track('ask')}>
+			<!-- Room for a long question. Enter starts a new line; ⌘Enter (Ctrl+Enter) asks. -->
+			<textarea
+				name="question"
+				rows="5"
+				bind:value={question}
+				placeholder="Ask a question… (⌘Enter to ask)"
+				onkeydown={(e) => {
+					if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+						e.preventDefault();
+						e.currentTarget.form?.requestSubmit();
+					}
+				}}
+			></textarea>
 			{#if busy}
 				<button type="button" class="secondary" onclick={stop}>Stop</button>
 			{:else}
-				<button>Ask</button>
+				<button class:secondary={active === 'search'}>Ask</button>
 			{/if}
 		</form>
 
@@ -206,7 +226,12 @@
 	.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 2rem; }
 	h2 { font-size: 1.05rem; }
 	h3 { font-size: 0.9rem; font-weight: 600; }
-	.bar { display: flex; gap: 0.5rem; margin-bottom: 1rem; }
+	/* Each button goes under its box, which takes the column's full width. */
+	.bar { display: flex; flex-direction: column; align-items: flex-start; gap: 0.5rem; margin-bottom: 1rem; }
+	.bar input, .bar textarea { align-self: stretch; }
+	/* Search, Ask and Stop all the same width, whatever their words. */
+	.bar button { min-width: 6rem; }
+	.ask textarea { resize: vertical; line-height: 1.4; }
 	.status { font-size: 0.9rem; font-variant-numeric: tabular-nums; margin: 0 0 0.75rem; }
 	.hits { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 0.75rem; }
 	.hits p { margin: 0.5rem 0 0; font-size: 0.9rem; white-space: pre-wrap; overflow-wrap: anywhere; }

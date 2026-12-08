@@ -179,7 +179,8 @@ indexed again.
 **Asking** sends the best of both to the chat model ([AI-MODELS.md](AI-MODELS.md#the-chat-model-chat_model)),
 and the answer appears as it's written, with citations (PDFs are cited by page). Stop cancels the
 answer, and a new question cancels any unfinished one, since Ollama answers one question at a
-time.
+time. The question box is several lines tall and can be made taller: Enter starts a new line,
+and ⌘Enter (Ctrl+Enter) asks.
 
 ## Removing items
 
