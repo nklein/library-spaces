@@ -1,4 +1,5 @@
 import { error } from '@sveltejs/kit';
+import { scopeFromQuery } from '#lib/browse.ts';
 import { streamAnswer } from '#lib/server/search.ts';
 import type { AskEvent } from '#lib/types.ts';
 import type { RequestHandler } from './$types';
@@ -10,8 +11,12 @@ import type { RequestHandler } from './$types';
 let current: AbortController | null = null;
 const SUPERSEDED = 'superseded';
 
-/** Streams an answer as newline-delimited JSON AskEvents. Closing the connection stops generation. */
-export const POST: RequestHandler = async ({ request }) => {
+/**
+ * Streams an answer as newline-delimited JSON AskEvents. Closing the connection stops generation.
+ * The address can limit it as the search page's does (`?dir=…&tag=…&kind=…`).
+ */
+export const POST: RequestHandler = async ({ request, url }) => {
+	const scope = scopeFromQuery(url.searchParams);
 	const { question } = (await request.json().catch(() => ({}))) as { question?: unknown };
 	if (typeof question !== 'string' || !question.trim()) error(400, 'Ask a question.');
 
@@ -27,7 +32,7 @@ export const POST: RequestHandler = async ({ request }) => {
 				if (!closed) controller.enqueue(encoder.encode(JSON.stringify(e) + '\n'));
 			};
 			try {
-				for await (const event of streamAnswer(question.trim(), abort.signal)) {
+				for await (const event of streamAnswer(question.trim(), abort.signal, scope)) {
 					if (abort.signal.aborted) break;
 					send(event);
 				}

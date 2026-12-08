@@ -70,6 +70,9 @@ The "+ Add here" menu by the breadcrumbs adds to the folder you're in:
 - **Folder…** makes a folder in `data/managed/`.
 - **Space…** makes an empty [space](#spaces) there and opens it.
 
+Beside it, **Search here** opens the Search page limited to this folder (and below), with the tags
+and type you're filtering by (see [SEARCHING.md](SEARCHING.md#searching-part-of-the-library)).
+
 ### Removing a folder
 
 "Remove folder" removes a folder and everything in it, like

@@ -4,6 +4,7 @@ import { config } from './config';
 import { readItemFile } from './ingest';
 import type { FileRef } from './paths';
 import type { AskEvent, ItemKind, SearchHit, Tree } from '#lib/types.ts';
+import { isScoped, type Scope } from '#lib/browse.ts';
 
 /**
  * Hybrid retrieval. Embeddings find passages close in *meaning*, but miss exact names: a question
@@ -101,11 +102,48 @@ function lineAt(starts: number[], offset: number): number {
 	return lo; // 0-based
 }
 
+/**
+ * The ids of the chunks within a scope, as SQL with its parameters; null for the whole library.
+ * Both kinds of retrieval take it as `chunk id IN (…)`: sqlite-vec then finds the nearest chunks
+ * among those (not the nearest overall, filtered, which a narrow scope would leave nearly empty).
+ */
+function scopeSql(scope: Scope | undefined): { sql: string; params: unknown[] } | null {
+	if (!scope || !isScoped(scope)) return null;
+	const where: string[] = [];
+	const params: unknown[] = [];
+	if (scope.dir) {
+		// In the folder or below it, in either tree (they're shown merged).
+		const like = scope.dir.replace(/[\\%_]/g, (c) => `\\${c}`) + '/%';
+		where.push(`(i.file_path LIKE ? ESCAPE '\\' OR i.folder = ? OR i.folder LIKE ? ESCAPE '\\')`);
+		params.push(like, scope.dir, like);
+	}
+	if (scope.kind) {
+		where.push(`i.kind = ?`);
+		params.push(scope.kind);
+	}
+	for (const tag of scope.tags) {
+		where.push(`EXISTS (SELECT 1 FROM item_tags t WHERE t.item_id = i.id AND t.tag = ? COLLATE NOCASE)`);
+		params.push(tag);
+	}
+	return { sql: `SELECT c.id FROM chunks c JOIN items i ON i.id = c.item_id WHERE ${where.join(' AND ')}`, params };
+}
+
 /** Lines containing the question's exact terms, with a little context, best first. */
-async function exactHits(terms: Terms, queryVec: Buffer, read: ReturnType<typeof fileReader>): Promise<SearchHit[]> {
+async function exactHits(
+	terms: Terms,
+	queryVec: Buffer,
+	read: ReturnType<typeof fileReader>,
+	scope: ReturnType<typeof scopeSql>
+): Promise<SearchHit[]> {
 	if (!terms.words.length) return [];
-	const total = (db.prepare(`SELECT count(*) AS n FROM chunks`).get() as { n: number }).n;
-	const matchIds = db.prepare(`SELECT rowid AS id FROM chunks_fts WHERE chunks_fts MATCH ?`).pluck();
+	// Rarity is judged within the scope: it's what the terms are picked out of.
+	const total = scope
+		? (db.prepare(`SELECT count(*) FROM (${scope.sql})`).pluck().get(...scope.params) as number)
+		: (db.prepare(`SELECT count(*) AS n FROM chunks`).get() as { n: number }).n;
+	const matchStmt = db
+		.prepare(`SELECT rowid AS id FROM chunks_fts WHERE chunks_fts MATCH ?${scope ? ` AND rowid IN (${scope.sql})` : ''}`)
+		.pluck();
+	const matchIds = { all: (phrase: string) => matchStmt.all(phrase, ...(scope?.params ?? [])) };
 
 	// Weigh each term by how rare it is: a term in 3 chunks says more than one in 300.
 	const weight = new Map<string, number>();
@@ -252,17 +290,23 @@ function pagesOf(lines: string[], page: number, first: number, last: number) {
 	return { start: page + before, end: page + before + formFeeds(lines.slice(first + 1, last + 1).join('\n')) };
 }
 
-/** Chunks closest in meaning to the question. */
-async function meaningHits(queryVec: Buffer, k: number, read: ReturnType<typeof fileReader>): Promise<SearchHit[]> {
+/** Chunks closest in meaning to the question (within the scope, if any). */
+async function meaningHits(
+	queryVec: Buffer,
+	k: number,
+	read: ReturnType<typeof fileReader>,
+	scope: ReturnType<typeof scopeSql>
+): Promise<SearchHit[]> {
 	const rows = db
 		.prepare(
 			`SELECT c.item_id, i.kind, i.title, c.text, v.distance, c.start, c.end, c.page, i.file_path, i.tree, i.sha256
-			 FROM (SELECT chunk_id, distance FROM vec_chunks WHERE embedding MATCH ? AND k = ?) v
+			 FROM (SELECT chunk_id, distance FROM vec_chunks
+			       WHERE embedding MATCH ? AND k = ?${scope ? ` AND chunk_id IN (${scope.sql})` : ''}) v
 			 JOIN chunks c ON c.id = v.chunk_id
 			 JOIN items i ON i.id = c.item_id
 			 ORDER BY v.distance`
 		)
-		.all(queryVec, k) as (Omit<SearchHit, 'match'> & {
+		.all(queryVec, k, ...(scope?.params ?? [])) as (Omit<SearchHit, 'match'> & {
 		start: number | null;
 		end: number | null;
 		page: number | null;
@@ -292,8 +336,11 @@ async function meaningHits(queryVec: Buffer, k: number, read: ReturnType<typeof 
 	);
 }
 
-/** Exact-term matches (if the question has exact terms), then passages close in meaning. */
-export async function search(query: string): Promise<SearchHit[]> {
+/**
+ * Exact-term matches (if the question has exact terms), then passages close in meaning. With a
+ * scope, only from that part of the library.
+ */
+export async function search(query: string, scope?: Scope): Promise<SearchHit[]> {
 	// No vectors and no chunks: nothing indexed yet. (Chunks without vectors, as just after the
 	// embedding model changed, can still be found by their exact words.)
 	if (!hasVectorTable() && !db.prepare(`SELECT 1 FROM chunks LIMIT 1`).get()) return [];
@@ -303,8 +350,9 @@ export async function search(query: string): Promise<SearchHit[]> {
 	ensureVectorTable(vec.length); // validates the dimension too
 	const queryVec = Buffer.from(new Float32Array(vec).buffer);
 	const read = fileReader();
-	const exact = await exactHits(extractTerms(query), queryVec, read);
-	const meaning = await meaningHits(queryVec, exact.length ? MEANING_HITS_WITH_EXACT : MEANING_HITS, read);
+	const within = scopeSql(scope);
+	const exact = await exactHits(extractTerms(query), queryVec, read, within);
+	const meaning = await meaningHits(queryVec, exact.length ? MEANING_HITS_WITH_EXACT : MEANING_HITS, read, within);
 	return [...exact, ...meaning];
 }
 
@@ -333,11 +381,11 @@ function describe(s: SearchHit, i: number): string {
  * then answer tokens as they are generated, then token counts and timings.
  * Aborting `signal` stops generation on the model server too.
  */
-export async function* streamAnswer(question: string, signal: AbortSignal): AsyncGenerator<AskEvent> {
-	const sources = await search(question);
+export async function* streamAnswer(question: string, signal: AbortSignal, scope?: Scope): AsyncGenerator<AskEvent> {
+	const sources = await search(question, scope);
 	yield { type: 'sources', sources };
 	if (!sources.length) {
-		yield { type: 'token', text: 'Nothing in the library yet.' };
+		yield { type: 'token', text: scope && isScoped(scope) ? 'Nothing to search in that part of the library.' : 'Nothing in the library yet.' };
 		yield { type: 'done' };
 		return;
 	}

@@ -160,6 +160,33 @@ export function placeQuery(view: LibraryView, place: Place): string {
 	return p.toString();
 }
 
+/**
+ * What a search is limited to: a folder (with everything below it), tags it must have, a type.
+ * The library views' place without the Folders switch: a search always looks below the folder.
+ */
+export interface Scope {
+	dir: string;
+	tags: string[];
+	kind: ItemKind | null;
+}
+
+/** A search's scope from its query string, which uses the views' names (`dir`, `tag`, `kind`). */
+export function scopeFromQuery(params: URLSearchParams): Scope {
+	const { dir, tags, kind } = placeFromQuery(params).place;
+	return { dir, tags, kind };
+}
+
+/** The query string for a scope (empty for the whole library). */
+export function scopeQuery(scope: Scope): string {
+	const p = new URLSearchParams();
+	if (scope.dir) p.set('dir', scope.dir);
+	for (const t of scope.tags) p.append('tag', t);
+	if (scope.kind) p.set('kind', scope.kind);
+	return p.toString();
+}
+
+export const isScoped = (s: Scope) => !!(s.dir || s.tags.length || s.kind);
+
 /** A place and view as stored (JSON), tidied; the top of the library in Grid if it won't do. */
 export function parsePlace(json: string | null | undefined): { view: LibraryView; place: Place } {
 	try {

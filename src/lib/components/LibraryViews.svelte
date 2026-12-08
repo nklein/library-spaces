@@ -12,6 +12,7 @@
 		inside,
 		libraryView,
 		placeQuery,
+		scopeQuery,
 		subfolderOf as relativeFolder,
 		type Folder,
 		type LibraryView,
@@ -404,6 +405,13 @@
 					<button class="link danger-link">Remove folder</button>
 				</form>
 			{/if}
+			<!-- Search and Ask limited to what's shown: this folder and below, with the tags and type. -->
+			<a
+				class="search-here"
+				href="/search{scopeQuery(place) ? `?${scopeQuery(place)}` : ''}"
+				title="Search and ask in {place.dir || 'the library'}{place.tags.length ? `, tagged ${place.tags.join(' and ')}` : ''}{place.kind ? `, ${place.kind} only` : ''}"
+				>Search here</a
+			>
 			<!-- Last in the row: the easiest place to reach for. -->
 			<select class="add-menu" aria-label="Add here" disabled={!!adding} onchange={addHere}>
 				<option value="">{adding === 'upload' ? 'Uploading…' : '+ Add here'}</option>
@@ -706,6 +714,12 @@
 	/* The open list in the page's own colours, not the button's. */
 	.add-menu option { background: var(--bg); color: var(--text); font-weight: normal; }
 	.folders { margin-bottom: 1rem; }
+	/* An outlined button beside "+ Add here", without its tint: that one's the main action. */
+	.search-here {
+		font-weight: 600; padding: 0.3rem 0.75rem; border: 1px solid var(--border); border-radius: 6px;
+		color: var(--text); text-decoration: none; background: var(--surface);
+	}
+	.search-here:hover { border-color: color-mix(in srgb, var(--accent) 35%, var(--border)); }
 	.folder-card { display: flex; flex-direction: column; gap: 0.25rem; text-decoration: none; color: var(--text); }
 	.folder-card:hover { border-color: var(--accent); }
 	.small { font-size: 0.85rem; }

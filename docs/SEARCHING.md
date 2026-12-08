@@ -16,10 +16,26 @@ answers the question from them.
 - **Check what the answer was given.** Ask answers only from the passages listed with it. If the
   passage you wanted isn't among them, the answer can't use it: reword the question, or quote a
   word from that passage.
+- **Search part of the library.** In Grid, List, or By type, "Search here" (beside "+ Add here")
+  opens the Search page limited to what's shown: see [below](#searching-part-of-the-library).
 - **Browse instead.** If you know where it is or how it's tagged, the Library's folders and tag
   filters will find it more surely than a question. Tags aren't searched.
 - **Check that it's indexed.** If something never turns up, it may have nothing indexed: see
   [below](#whats-indexed).
+
+## Searching part of the library
+
+"Search here", beside "+ Add here" in the Library's views, opens the Search page limited to the
+folder you're in (with everything below it, whether or not Folders is on), and to the tags and
+type you're filtering by. The limits show above the boxes, each with a × to drop it, and "Show in
+the library" goes back to those items in Grid.
+
+- **Both Search and Ask** keep to it. For Ask that matters most: it answers from only 8 passages,
+  and in a narrower part of the library none of them go to near-misses from elsewhere.
+- **It's still the nearest passages**, not the nearest overall with the rest left out, so a
+  narrow limit still gives a full list.
+- **The address carries it**, with the views' names: `/search?dir=books&tag=math&kind=markdown`.
+  Searching again keeps it.
 
 ## What's indexed
 

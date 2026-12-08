@@ -1,8 +1,24 @@
 <script lang="ts">
+	import { isScoped, placeQuery, scopeQuery, type Scope } from '#lib/browse.ts';
 	import type { AskEvent, SearchHit } from '#lib/types.ts';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
+
+	/**
+	 * What Search and Ask are limited to (from "Search here" in the library, or the address): shown
+	 * as chips, each with a × to widen it, and kept when searching again.
+	 */
+	const scoped = $derived(isScoped(data.scope));
+	/** This page with the scope changed, keeping the search. */
+	const widen = (change: Partial<Scope>) => {
+		const query = scopeQuery({ ...data.scope, ...change });
+		const q = data.q ? `q=${encodeURIComponent(data.q)}` : '';
+		const both = [q, query].filter(Boolean).join('&');
+		return both ? `/search?${both}` : '/search';
+	};
+	/** The scope in the library: Grid, everything at and below the folder. */
+	const inLibrary = $derived(`/?${placeQuery('grid', { ...data.scope, flat: true })}`);
 
 	type Phase = 'idle' | 'searching' | 'reading' | 'writing' | 'done' | 'stopped' | 'error';
 
@@ -68,7 +84,8 @@
 		const timer = setInterval(() => (elapsed = (performance.now() - started) / 1000), 250);
 
 		try {
-			const res = await fetch('/search/ask', {
+			const where = scopeQuery(data.scope);
+			const res = await fetch(`/search/ask${where ? `?${where}` : ''}`, {
 				method: 'POST',
 				headers: { 'content-type': 'application/json' },
 				body: JSON.stringify({ question }),
@@ -141,17 +158,37 @@
 
 <h1>Search &amp; ask</h1>
 
+{#if scoped}
+	<p class="scope">
+		<span class="muted">Only in</span>
+		{#if data.scope.dir}
+			<a class="chip" href={widen({ dir: '' })} title="Search the whole library, not just this folder">{data.scope.dir} <span aria-hidden="true">×</span></a>
+		{/if}
+		{#each data.scope.tags as t (t)}
+			<a class="chip" href={widen({ tags: data.scope.tags.filter((x) => x !== t) })} title="Stop limiting to “{t}”">tagged {t} <span aria-hidden="true">×</span></a>
+		{/each}
+		{#if data.scope.kind}
+			<a class="chip" href={widen({ kind: null })} title="Search every type">{data.scope.kind} <span aria-hidden="true">×</span></a>
+		{/if}
+		<a class="small" href={inLibrary}>Show in the library</a>
+	</p>
+{/if}
+
 <div class="cols">
 	<section>
 		<h2>Search</h2>
 		<form method="GET" class="bar" {...track('search')}>
 			<input name="q" value={data.q} placeholder="Find things by meaning, or `exact names` in backticks…" />
+			<!-- Searching again keeps the scope. -->
+			{#if data.scope.dir}<input type="hidden" name="dir" value={data.scope.dir} />{/if}
+			{#each data.scope.tags as t (t)}<input type="hidden" name="tag" value={t} />{/each}
+			{#if data.scope.kind}<input type="hidden" name="kind" value={data.scope.kind} />{/if}
 			<button class:secondary={active === 'ask'}>Search</button>
 		</form>
 		{#if data.error}
 			<p class="error">{data.error}</p>
 		{:else if data.q && !data.hits.length}
-			<p class="muted">No results. Add something to the library first.</p>
+			<p class="muted">{scoped ? 'Nothing to search in that part of the library.' : 'No results. Add something to the library first.'}</p>
 		{/if}
 		{@render hitList(data.hits, false)}
 	</section>
@@ -223,6 +260,13 @@
 
 <style>
 	.small { font-size: 0.85rem; margin: 0; }
+	.scope { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; margin: -0.25rem 0 1rem; font-size: 0.9rem; }
+	.chip {
+		padding: 0.1rem 0.55rem; border-radius: 999px; text-decoration: none; color: var(--text);
+		background: color-mix(in srgb, var(--accent) 14%, transparent);
+	}
+	.chip span { color: var(--muted); }
+	.scope .small { margin-left: 0.4rem; }
 	.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 2rem; }
 	h2 { font-size: 1.05rem; }
 	h3 { font-size: 0.9rem; font-weight: 600; }
