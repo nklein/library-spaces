@@ -105,6 +105,17 @@ Every item can have tags, shown and edited on its item page (not on cards, to ke
   narrow). They list the subfolders that have matches (with how many) and then every match at and
   below the folder. The 📁 panel on a space does the same, and there ⌘A adds everything it shows
   (say, everything with the chosen tags) to the space. The tag menu is alphabetical.
+- **Guessed tags:** an item's page offers tags it probably should have ("Maybe", in dashed
+  outlines), going by the items most like it in meaning: ✓ adds one (⌘Z takes it off again), ✕
+  turns it down for good. Filtering by tags, Grid, List, and By type end with the items that
+  have all but one of the tags and look like they should have that one too, each with ✓ and ✕.
+  An answered one stays where it is until the view is next loaded: one you tag with its tag
+  drawn solid, one you turn down with it struck through.
+  The 📁 panel on a space shows them as well, to put on the space, but without ✓ and ✕.
+  - Only tags already in use are guessed, and only from items of the same type (a link to a
+    page about an author isn't a book). Tags most items of a type have (`book`) aren't guessed.
+  - Nothing is tagged until you say so, and nothing is asked of the chat model: guesses come
+    from the vectors already in the index.
 
 ## Spaces
 

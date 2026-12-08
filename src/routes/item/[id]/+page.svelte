@@ -114,6 +114,39 @@
 		tagError = await postList('tags', 'tag', next, 'tags');
 	}
 
+	/**
+	 * Tags it probably should have, going by the items most like it (see guesses.ts): only offered.
+	 * Not for spaces (their tags are in their files) or folders, nor removed items.
+	 */
+	let guesses = $state<{ tag: string; share: number }[]>([]);
+	let guessRound = $state(0);
+	$effect(() => {
+		void guessRound;
+		void ownTags.length; // a tag added another way may answer one
+		const id = item.id;
+		if (item.kind === 'space' || item.kind === 'folder' || item.removed_at) {
+			guesses = [];
+			return;
+		}
+		let stale = false;
+		fetch(`/guesses?item=${id}`)
+			.then((r) => (r.ok ? r.json() : { guesses: [] }))
+			.then((d: { guesses: typeof guesses }) => {
+				if (!stale) guesses = d.guesses;
+			})
+			.catch(() => {});
+		return () => {
+			stale = true;
+		};
+	});
+	/** ✓ adds it like any tag (so ⌘Z takes it off again); ✕ turns it down for good. */
+	async function answerGuess(tag: string, accept: boolean) {
+		guesses = guesses.filter((g) => g.tag !== tag);
+		if (accept) await saveTags([...ownTags, tag]);
+		else await fetch('/guesses', { method: 'POST', body: JSON.stringify({ item: item.id, tag, accept: false }) });
+		guessRound++;
+	}
+
 	/** The spaces it's on, picked like tags: by label (a name, or a name and number when names repeat). */
 	const labelOf = $derived(new Map(data.spaces.map((s) => [s.id, s.label])));
 	const spaceIdOf = $derived(new Map(data.spaces.map((s) => [s.label.toLowerCase(), s.id])));
@@ -227,6 +260,18 @@
 				href={tagHref}
 			/>
 		</div>
+		{#if guesses.length}
+			<div class="tag-row small guesses">
+				<span class="muted" title="Guessed from the items most like this one">Maybe</span>
+				{#each guesses as g (g.tag)}
+					<span class="guess" title="{Math.round(g.share * 100)}% of the votes of the items most like this one">
+						<span class="guess-tag">{g.tag}</span>
+						<button type="button" class="guess-yes" title="Tag it “{g.tag}”" onclick={() => answerGuess(g.tag, true)}>✓</button>
+						<button type="button" class="guess-no" title="It isn’t: don’t suggest it again" onclick={() => answerGuess(g.tag, false)}>✕</button>
+					</span>
+				{/each}
+			</div>
+		{/if}
 		{#if tagError}<p class="error small">{tagError}</p>{/if}
 		{#if !item.removed_at}
 			<div class="tag-row small">
@@ -502,6 +547,17 @@
 	.crumbs { display: flex; gap: 0.4rem; flex-wrap: wrap; margin-bottom: 0.5rem; }
 	.tag-row { display: flex; gap: 0.6rem; align-items: center; margin: 0.5rem 0; max-width: 48rem; }
 	.tag-row > :global(.tags) { flex: 1; }
+	.guesses { flex-wrap: wrap; gap: 0.4rem; }
+	.guess { display: inline-flex; align-items: center; gap: 0.15rem; }
+	.guess-tag {
+		padding: 0.05rem 0.5rem; border-radius: 999px; color: var(--muted);
+		border: 1px dashed color-mix(in srgb, var(--accent) 60%, transparent);
+	}
+	.guess button {
+		background: none; border: 0; padding: 0 0.2rem; cursor: pointer; font: inherit; color: var(--muted);
+	}
+	.guess .guess-yes:hover { color: var(--accent); }
+	.guess .guess-no:hover { color: var(--danger, #b42318); }
 	.tag-row > label { min-width: 3.4rem; }
 	.head > .side { display: flex; gap: 0.5rem; align-items: flex-start; flex: 0 0 auto; }
 	.editor { display: flex; flex-direction: column; gap: 0.6rem; }

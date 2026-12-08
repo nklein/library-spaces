@@ -179,6 +179,53 @@
 		toggle(item);
 	};
 
+	// ---- Guessed tags: items that look like they belong in a tag filter (see guesses.ts) ----
+
+	/** For the tag filter: items with all but one of its tags that look like they have that one too. */
+	let guessed = $state<{ id: number; tag: string; share: number }[]>([]);
+	$effect(() => {
+		const tags = place.tags;
+		if (!tags.length) {
+			guessed = [];
+			return;
+		}
+		let stale = false;
+		fetch(`/guesses?${new URLSearchParams(tags.map((t) => ['tag', t]))}`)
+			.then((r) => (r.ok ? r.json() : { guesses: [] }))
+			.then((d: { guesses: typeof guessed }) => {
+				if (!stale) guessed = d.guesses;
+			})
+			.catch(() => {});
+		return () => {
+			stale = true;
+		};
+	});
+	const byId = $derived(new Map(items.map((i) => [i.id, i])));
+	/** The guesses here: in this folder (or below it), of the type chosen, not on the space itself. */
+	const guesses = $derived(
+		guessed.flatMap((g) => {
+			const item = byId.get(g.id);
+			return item && item.id !== self && (!place.kind || item.kind === place.kind) && inside(folderOf(item), place.dir)
+				? [{ item, tag: g.tag }]
+				: [];
+		})
+	);
+	/**
+	 * Guesses answered here: they stay where they are until the view is next loaded (moving them
+	 * straight away made the page jump about), a taken one with its tag drawn solid, a turned-down
+	 * one with its tag struck through.
+	 */
+	let answered = $state(new Map<number, 'taken' | 'refused'>());
+	$effect(() => {
+		void place.tags;
+		answered = new Map();
+	});
+	/** Take a guess (the item gets the tag), or turn it down (it isn't guessed again). */
+	async function answer(item: Item, tag: string, accept: boolean) {
+		answered = new Map([...answered, [item.id, accept ? 'taken' : 'refused']]);
+		await fetch('/guesses', { method: 'POST', body: JSON.stringify({ item: item.id, tag, accept }) });
+	}
+
 	/** ⌘A in the panel adds every item shown (not folder cards), e.g. everything with the chosen tags. */
 	function onkeydown(e: KeyboardEvent) {
 		if (!selecting || !(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== 'a') return;
@@ -460,6 +507,53 @@
 		{/if}
 	{/if}
 
+	{#if guesses.length}
+		<!-- Only offered: nothing is tagged until ✓. In a space's panel they can go on the space, but
+		     tagging is left to the library's own pages. -->
+		<section class="guessed">
+			<h2>
+				{guesses.length} more look{guesses.length === 1 ? 's' : ''} like
+				{#if place.tags.length === 1}<em>{place.tags[0]}</em>{:else}they belong here{/if}
+				<span class="muted small">guessed from the items most like them</span>
+			</h2>
+			{#if view === 'list'}
+				<div class="card list" class:selecting>
+					{#each guesses as g (g.item.id)}
+						<div class="guess-row">
+							{@render row(g.item)}
+							{@render guessBar(g.item, g.tag)}
+						</div>
+					{/each}
+				</div>
+			{:else}
+				<div class="grid" class:selecting>
+					{#each guesses as g (g.item.id)}
+						<div class="guess">
+							{@render card(g.item)}
+							{@render guessBar(g.item, g.tag)}
+						</div>
+					{/each}
+				</div>
+			{/if}
+		</section>
+	{/if}
+
+{#snippet guessBar(item: Item, tag: string)}
+	<p class="guess-bar small">
+		{#if answered.get(item.id) === 'taken'}
+			<span class="muted">Tagged</span> <span class="guess-tag taken">{tag}</span>
+		{:else if answered.get(item.id) === 'refused'}
+			<span class="muted">Not</span> <span class="guess-tag refused">{tag}</span>
+		{:else}
+			<span class="muted">Looks like</span> <span class="guess-tag">{tag}</span>
+		{/if}
+		{#if !selecting && !answered.has(item.id)}
+			<button type="button" class="secondary" title="Tag it “{tag}”" onclick={() => answer(item, tag, true)}>✓ Tag it</button>
+			<button type="button" class="secondary" title="It isn’t: don’t suggest it again" onclick={() => answer(item, tag, false)}>✕</button>
+		{/if}
+	</p>
+{/snippet}
+
 {#if !selecting}
 <form bind:this={uploadForm} class="hidden" method="POST" action={action('upload')} enctype="multipart/form-data" use:enhance={submitAdd('upload')}>
 	<input type="hidden" name="dir" value={place.dir} />
@@ -529,6 +623,22 @@
 	.tag-filter .tag span { color: var(--muted); }
 	.tag-filter select { width: auto; max-width: 16rem; padding: 0.2rem 0.4rem; font-size: 0.85rem; }
 	.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 1rem; }
+
+	.guessed { margin-top: 2rem; padding-top: 1rem; border-top: 1px dashed var(--border); }
+	.guessed h2 { text-transform: none; font-size: 1rem; font-weight: 600; display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: baseline; }
+	.guess { display: flex; flex-direction: column; gap: 0.35rem; }
+	.guess > :global(:first-child) { flex: 1; opacity: 0.8; }
+	.guess-row { border-bottom: 1px solid var(--border); }
+	.guess-row:last-child { border-bottom: 0; }
+	.guess-row :global(.row) { border-bottom: 0; }
+	.guess-row .guess-bar { padding: 0 1rem 0.5rem 8rem; }
+	.guess-bar { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; margin: 0; }
+	.guess-bar button { padding: 0.1rem 0.5rem; font-size: 0.8rem; }
+	.guess-tag {
+		padding: 0.05rem 0.5rem; border-radius: 999px; border: 1px dashed color-mix(in srgb, var(--accent) 60%, transparent);
+	}
+	.guess-tag.taken { border-style: solid; background: color-mix(in srgb, var(--accent) 14%, transparent); }
+	.guess-tag.refused { border-color: var(--border); color: var(--muted); text-decoration: line-through; }
 	.title { overflow-wrap: anywhere; }
 
 	.list { padding: 0; }

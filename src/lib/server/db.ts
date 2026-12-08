@@ -77,6 +77,12 @@ db.exec(`
 	-- Descriptions of cover images (front matter "cover"), by where the image is: an http(s) URL,
 	-- or "<tree>:<path>". Kept apart from items so re-indexing a file doesn't describe its cover
 	-- again, and items sharing a cover share one. "error" says why one couldn't be described.
+	-- Guessed tags turned down on an item (see guesses.ts), so they aren't offered again.
+	CREATE TABLE IF NOT EXISTS tag_dismissals (
+		item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+		tag     TEXT NOT NULL COLLATE NOCASE,
+		PRIMARY KEY (item_id, tag)
+	);
 	CREATE TABLE IF NOT EXISTS cover_descriptions (
 		ref          TEXT PRIMARY KEY,
 		text         TEXT,

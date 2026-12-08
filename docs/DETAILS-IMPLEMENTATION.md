@@ -37,6 +37,12 @@ and `src/lib/components/SpaceView.svelte` for the canvas.
   arrows are in `space_cards` and `space_arrows`. A space's name is its item's title.
 - **Tags:** `item_tags`, with `from_file = 1` for tags from front matter (read-only in the app)
   and `0` for tags added in the app.
+- **Guessed tags** (`guesses.ts`, served by `/guesses`): an item's vector is the normalised mean
+  of its chunks' vectors; each item's 12 nearest of the same type (cosine similarity at least
+  0.45) vote for their tags, weighted by similarity. A tag with at least a third of the votes,
+  from at least 3 items, is guessed. Neighbours are worked out for every item at once (about two
+  seconds for 2,400 items) and kept until the index changes, at most every 10 minutes. Turned
+  down guesses are in `tag_dismissals`.
 - **Removal** is a soft delete (`items.removed_at`) plus an exact-path exclude rule, so a
   restored item keeps its id, and so its places on spaces.
 - **The embedding model's name** is kept in `meta` (`embed_model`), with the vectors' size

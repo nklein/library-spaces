@@ -26,6 +26,7 @@ plus "spaces": infinite canvases for arranging cards. Behaviour is documented in
   - `folders.ts` — folder items (empty folders, folder cards), removing/restoring whole folders.
   - `covers.ts` — describing cover images (front matter `cover`) for the index, in the background
     when turned on from Controls (the pass is in `sync.ts`).
+  - `guesses.ts` — guessed tags, from the tags of the items nearest in meaning (`/guesses`).
   - `search.ts` — hybrid retrieval (keyword lines via FTS5 + embeddings) and streamed answers.
   - `spaces.ts` — spaces, cards, arrows; `applySpaceOp` handles the canvas's saves.
   - `spacefiles.ts` — spaces' `.space` files (each space's item: title, tags, description,
