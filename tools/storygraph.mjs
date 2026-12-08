@@ -404,7 +404,7 @@ const olText = (d) => (typeof d === 'string' ? d : (d?.value ?? '')).trim();
 /**
  * Subject headings worth keeping: Open Library's are catalogue headings, close to tags, but mixed
  * with machine-made entries (`award:hugo_award=2013`, `nyt:…=2020-09-27`, `series:Harry_Potter`,
- * "42.66 ethology")
+ * "42.66 ethology", call numbers like "Qa36 .a36 1998", BISAC codes like "Soc001000")
  * and the same headings in other languages (Féminisme, Ficción juvenil), which are left out: more
  * than 3% of its letters outside English's is taken for another language. Duplicates
  * (by case) go, and only the first `max` are kept (Harry Potter has 124).
@@ -416,6 +416,9 @@ function cleanSubjects(list, max) {
 		const s = String(raw).replace(/\s+/g, ' ').trim().replace(/\.$/, '');
 		// Machine-made: `key:value` and `key=value` entries, and classification numbers ("42.66 ethology").
 		if (!s || /^[\w-]+:\S/.test(s) || /=/.test(s) || /^\d+(\.\d+)+\b/.test(s)) continue;
+		// Library call numbers ("Qa36 .a36 1998", "Pt2621.a26 a6 2009") and BISAC codes ("Soc001000"):
+		// letters then digits, with plenty of digits overall, so "Da5id Meier" and "Art3mis" stay.
+		if (/^[a-z]{1,3}\d+([.-]\d+)*(\.[a-z]\d+)?$/i.test(s.split(' ')[0]) && (s.match(/\d/g) ?? []).length >= 4) continue;
 		const letters = s.match(/\p{L}/gu) ?? [];
 		if (letters.length < 3) continue; // stray fragments ("l")
 		const foreign = letters.filter((c) => !/[a-z]/i.test(c)).length;

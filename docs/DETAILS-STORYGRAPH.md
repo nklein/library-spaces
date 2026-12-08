@@ -75,7 +75,8 @@ How they're found:
   run says how many were left, and later runs look them up.
 
 Open Library's headings are tidied before they're written. Machine-made entries go
-(`award:hugo_award=2013`, `nyt:…`, `series:Harry_Potter`, classification numbers), and so do
+(`award:hugo_award=2013`, `nyt:…`, `series:Harry_Potter`, classification and call numbers, BISAC
+codes like `Soc001000`), and so do
 headings with more than a few letters outside English's, which are mostly the same heading in
 another language (Féminisme). Translations without accents get through (Histoire, Feminismus),
 and so do Open Library's own mistakes. Guessed tags still need your ✓.
