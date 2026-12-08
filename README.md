@@ -17,9 +17,10 @@ into the next; a space can be a card on another space, and double-clicking it ta
 and spaces sit in the library's folders beside everything else, tagged and searchable like the
 rest of your data. For more about spaces, see [SPACES.md](docs/SPACES.md).
 
-<img src="static/library-spaces.gif" alt="Moving around a space and from one space to another with the dial" width="800">
+<a href="https://www.youtube.com/watch?v=akXOPeuvsCI"><img src="https://img.youtube.com/vi/akXOPeuvsCI/maxresdefault.jpg" alt="Watch the introduction to Library-Spaces on YouTube" width="800"></a>
 
-<a href="static/screenshot-hyperbolic-L.jpg"><img src="static/screenshot-hyperbolic-S.jpg" alt="A space of 279 cards, shown in the hyperbolic view" width="128" height="100"></a>
+[▶ Watch the introduction to Library-Spaces](https://www.youtube.com/watch?v=akXOPeuvsCI) (about 9 minutes, on YouTube)
+
 <a href="static/screenshot-grid-L.jpg"><img src="static/screenshot-grid-S.jpg" alt="The Library's Grid view of a folder: subfolders, code, an image, and a link" width="128" height="100"></a>
 <a href="static/screenshot-item-L.jpg"><img src="static/screenshot-item-S.jpg" alt="An item page: a README rendered, with its tags and spaces" width="128" height="100"></a>
 
