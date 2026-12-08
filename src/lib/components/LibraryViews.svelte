@@ -295,60 +295,59 @@
 	{/if}
 </div>
 
-{#if selecting || crumbs.length || !place.flat || total === 0}
-		<nav class="crumbs" aria-label="Folder">
-			<a href={href({ dir: '' })} onclick={(e) => follow(e, { dir: '' })}>Library</a>
-			{#each crumbs as c (c.dir)}
-				<span class="muted">›</span>
-				<a href={href({ dir: c.dir })} onclick={(e) => follow(e, { dir: c.dir })}>{c.name}</a>
-			{/each}
-			<!-- Uploads, notes (Markdown files), links (.link files), folders and spaces (.space files)
-			     go into this folder of data/managed. Not from a space's panel. -->
-			{#if !selecting}
-			<span class="add-here">
-				{#if place.dir}
-					<form
-						method="POST"
-						action={action('removeFolder')}
-						use:enhance={({ cancel }) => {
-							// Anything in it (or the folder's own card) on a space comes off, until it's restored.
-							const on = new Set(onSpaces);
-							const carded = items.some(
-								(i) => on.has(i.id) && inside(i.kind === 'folder' ? folderPathOf(i) : folderOf(i), place.dir)
-							);
-							const warning = carded
-								? ' Some of what’s in it is on spaces: those cards come off until it’s restored (⌘Z, or Restore on the Controls page).'
-								: '';
-							if (!confirm(`Remove "${folderName}" from the library?${warning}`)) {
-								cancel();
-								return;
-							}
-							return async ({ result, update }) => {
-								if (result.type !== 'success' || !result.data?.removedFolder) return update();
-								// Undone from the parent folder, which says so.
-								const { removedFolder, undo, to } = result.data;
-								keepUndoForNext(String(undo), `Removed the folder “${removedFolder}” from the library. ⌘Z to undo.`);
-								await goto(String(to));
-							};
-						}}
-					>
-						<input type="hidden" name="dir" value={place.dir} />
-						<button class="link danger-link">Remove folder</button>
-					</form>
-				{/if}
-				<!-- Last in the row: the easiest place to reach for. -->
-				<select class="add-menu" aria-label="Add here" disabled={!!adding} onchange={addHere}>
-					<option value="">{adding === 'upload' ? 'Uploading…' : '+ Add here'}</option>
-					<option value="upload">Upload files…</option>
-					<option value="note">Note…</option>
-					<option value="link">Link…</option>
-					<option value="folder">Folder…</option>
-					<option value="space">Space…</option>
-				</select>
-			</span>
+	<!-- Always shown, even at the top with nothing to go up to: it's also where "+ Add here" is. -->
+	<nav class="crumbs" aria-label="Folder">
+		<a href={href({ dir: '' })} onclick={(e) => follow(e, { dir: '' })}>Library</a>
+		{#each crumbs as c (c.dir)}
+			<span class="muted">›</span>
+			<a href={href({ dir: c.dir })} onclick={(e) => follow(e, { dir: c.dir })}>{c.name}</a>
+		{/each}
+		<!-- Uploads, notes (Markdown files), links (.link files), folders and spaces (.space files)
+		     go into this folder of data/managed. Not from a space's panel. -->
+		{#if !selecting}
+		<span class="add-here">
+			{#if place.dir}
+				<form
+					method="POST"
+					action={action('removeFolder')}
+					use:enhance={({ cancel }) => {
+						// Anything in it (or the folder's own card) on a space comes off, until it's restored.
+						const on = new Set(onSpaces);
+						const carded = items.some(
+							(i) => on.has(i.id) && inside(i.kind === 'folder' ? folderPathOf(i) : folderOf(i), place.dir)
+						);
+						const warning = carded
+							? ' Some of what’s in it is on spaces: those cards come off until it’s restored (⌘Z, or Restore on the Controls page).'
+							: '';
+						if (!confirm(`Remove "${folderName}" from the library?${warning}`)) {
+							cancel();
+							return;
+						}
+						return async ({ result, update }) => {
+							if (result.type !== 'success' || !result.data?.removedFolder) return update();
+							// Undone from the parent folder, which says so.
+							const { removedFolder, undo, to } = result.data;
+							keepUndoForNext(String(undo), `Removed the folder “${removedFolder}” from the library. ⌘Z to undo.`);
+							await goto(String(to));
+						};
+					}}
+				>
+					<input type="hidden" name="dir" value={place.dir} />
+					<button class="link danger-link">Remove folder</button>
+				</form>
 			{/if}
-		</nav>
-	{/if}
+			<!-- Last in the row: the easiest place to reach for. -->
+			<select class="add-menu" aria-label="Add here" disabled={!!adding} onchange={addHere}>
+				<option value="">{adding === 'upload' ? 'Uploading…' : '+ Add here'}</option>
+				<option value="upload">Upload files…</option>
+				<option value="note">Note…</option>
+				<option value="link">Link…</option>
+				<option value="folder">Folder…</option>
+				<option value="space">Space…</option>
+			</select>
+		</span>
+		{/if}
+	</nav>
 	{#if naming && !selecting}
 		<!-- A new folder stays on this page; a new space opens (the action redirects to it). -->
 		<form
