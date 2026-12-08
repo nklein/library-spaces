@@ -2,11 +2,12 @@
 /**
  * StoryGraph export → Markdown files with front matter, one per book.
  *
- *     node tools/storygraph.mjs <out-dir> <StoryGraphExport.csv> [--limit N] [--no-covers]
+ *     node tools/storygraph.mjs <out-dir> <StoryGraphExport.csv> [--limit N] [--no-covers] [--no-details]
  *     npm run tool:storygraph <StoryGraphExport.csv>   (into data/managed/books/storygraph)
  *
  * Each book becomes <out-dir>/<folder>/<title-slug>-<isbn>.md: front matter (title, authors, isbn,
- * status, dates, rating, tags, cover, …) and the review, if any, as the body. Every book is
+ * status, dates, rating, tags, cover, subjects, …), then a body with the review, if any, and the
+ * book's descriptions. Every book is
  * tagged `storygraph` and `book`, besides the tags it has on StoryGraph. The library reads
  * `title` and `cover` (see docs/FILE-FORMATS.md, "Front matter"); everything else is indexed and shown.
  *
@@ -41,6 +42,12 @@
  * .env), Google Books has a last try, by ISBN and then title and author. --no-covers skips the
  * lookups. Covers chosen by hand go in <out-dir>/.covers-manual.json (see manualCover).
  *
+ * Descriptions and subjects (see "Descriptions and subjects" below) come from Open Library's
+ * record of the book's work, and a second description from Google Books (with GOOGLE_BOOKS_KEY),
+ * so the library has something to index about what each book is; cached in <out-dir>/.details.json.
+ * Subjects go in the front matter; descriptions in the body, which keeps their paragraphs and lists.
+ * --no-details skips them.
+ *
  * No dependencies: Node 20+ (for fetch).
  */
 import { createHash } from 'node:crypto';
@@ -57,6 +64,7 @@ const flag = (name) => {
 };
 const limit = Number(flag('--limit') ?? Infinity);
 const covers = !flag('--no-covers');
+const details = !flag('--no-details');
 const [outDir, csvPath] = args;
 // GOOGLE_BOOKS_KEY can be in the repository's .env (gitignored) rather than the environment.
 try {
@@ -66,7 +74,7 @@ try {
 }
 const googleKey = process.env.GOOGLE_BOOKS_KEY;
 if (!csvPath || !outDir) {
-	console.error('Usage: node tools/storygraph.mjs <out-dir> <StoryGraphExport.csv> [--limit N] [--no-covers]');
+	console.error('Usage: node tools/storygraph.mjs <out-dir> <StoryGraphExport.csv> [--limit N] [--no-covers] [--no-details]');
 	process.exit(2);
 }
 
@@ -284,21 +292,28 @@ let lastGoogle = 0;
 /** Google Books requests made this run, for the progress lines. */
 let googleLookups = 0;
 
+/** Set when Google Books refuses for the day (its quota): no more requests this run. */
+let googleRefused = false;
+/** Google descriptions not looked up because of that, to say so at the end. */
+let googleSkipped = 0;
+
 /** Google Books volumes for a query (`isbn:…`, `intitle:… inauthor:…`); throws on failures. */
-async function googleVolumes(q) {
+async function googleVolumes(q, fields = 'items(volumeInfo(title,subtitle,authors,imageLinks))') {
+	if (googleRefused) throw new Error('Google Books refused earlier in this run');
 	await new Promise((r) => setTimeout(r, Math.max(0, lastGoogle + 1000 - Date.now())));
 	lastGoogle = Date.now();
 	googleLookups++;
 	const params = new URLSearchParams({
 		q,
 		maxResults: '10',
-		fields: 'items(volumeInfo(title,subtitle,authors,imageLinks))',
+		fields,
 		key: googleKey
 	});
 	const res = await fetch(`https://www.googleapis.com/books/v1/volumes?${params}`, {
 		signal: AbortSignal.timeout(20000)
 	});
 	// Never the URL in messages: it has the key.
+	if (res.status === 429 || res.status === 403) googleRefused = true;
 	if (!res.ok) throw new Error(`Google Books: ${res.status} ${res.statusText}`);
 	return (await res.json()).items ?? [];
 }
@@ -377,6 +392,144 @@ function manualCover(isbn, title, authors) {
 	);
 }
 
+// ---- Descriptions and subjects ----
+
+const detailsCachePath = join(outDir, '.details.json');
+/** By "ol:<isbn>" or "ol:<title>|<author>" (Open Library) and "google:…" (Google Books): what was found, or 0. */
+let detailsCache = {};
+
+/** A description as Open Library gives it: a string, or `{ type, value }`. */
+const olText = (d) => (typeof d === 'string' ? d : (d?.value ?? '')).trim();
+
+/**
+ * Subject headings worth keeping: Open Library's are catalogue headings, close to tags, but mixed
+ * with machine-made entries (`award:hugo_award=2013`, `nyt:…=2020-09-27`, `series:Harry_Potter`,
+ * "42.66 ethology")
+ * and the same headings in other languages (Féminisme, Ficción juvenil), which are left out: more
+ * than 3% of its letters outside English's is taken for another language. Duplicates
+ * (by case) go, and only the first `max` are kept (Harry Potter has 124).
+ */
+function cleanSubjects(list, max) {
+	const seen = new Set();
+	const out = [];
+	for (const raw of Array.isArray(list) ? list : []) {
+		const s = String(raw).replace(/\s+/g, ' ').trim().replace(/\.$/, '');
+		// Machine-made: `key:value` and `key=value` entries, and classification numbers ("42.66 ethology").
+		if (!s || /^[\w-]+:\S/.test(s) || /=/.test(s) || /^\d+(\.\d+)+\b/.test(s)) continue;
+		const letters = s.match(/\p{L}/gu) ?? [];
+		if (letters.length < 3) continue; // stray fragments ("l")
+		const foreign = letters.filter((c) => !/[a-z]/i.test(c)).length;
+		if (foreign > 0 && foreign / letters.length > 0.03) continue;
+		const key = s.toLowerCase();
+		if (seen.has(key)) continue;
+		seen.add(key);
+		out.push(s);
+		if (out.length === max) break;
+	}
+	return out;
+}
+
+/**
+ * What Open Library's record of the book's work says: its description, subjects, and the people and
+ * places it's about. Found through the ISBN's edition, or, with no ISBN (or none Open Library
+ * knows), by searching for the title and an author, matched as for covers. Cached; a failure isn't,
+ * so it's tried again next run.
+ */
+async function openLibraryDetails(isbn, title, authors) {
+	const author = searchAuthors(authors)[0];
+	const key = isbn ? `ol:${isbn}` : `ol:${loose(title ?? '', true)}|${loose(author ?? '')}`;
+	if (key in detailsCache) return detailsCache[key] || null;
+	let work = null;
+	try {
+		if (isbn) work = (await openLibrary(`/isbn/${isbn}`))?.works?.[0]?.key ?? null;
+		if (!work && title && author) {
+			const want = loose(title, true);
+			const surnames = authors.map((a) => loose(a).split(' ').at(-1)).filter(Boolean);
+			const q = new URLSearchParams({
+				title: title.split(':')[0].trim().replace(/^(the|an?)\s+/i, ''),
+				author: author.split(/\s+/).at(-1),
+				limit: '10',
+				fields: 'key,title,author_name'
+			});
+			const doc = ((await openLibrary('/search', q))?.docs ?? []).find(
+				(d) =>
+					(d.title ?? '').split(':').some((part) => loose(part, true) === want) &&
+					(d.author_name ?? []).some((n) => surnames.includes(loose(n).split(' ').at(-1)))
+			);
+			work = doc?.key ?? null;
+		}
+		const record = work ? await openLibrary(work) : null;
+		// Kept as Open Library has them (tidied when written), so changing the tidying needs no lookups.
+		const found = record && {
+			description: olText(record.description),
+			subjects: record.subjects ?? [],
+			people: record.subject_people ?? [],
+			places: record.subject_places ?? []
+		};
+		detailsCache[key] = found || 0;
+		return found || null;
+	} catch (e) {
+		console.warn(`  details lookup for “${title}” failed (${e.message}); will try again next run`);
+		return null;
+	}
+}
+
+/**
+ * Google Books' description of the book: by ISBN, then by title and an author (only a result with
+ * the title and one of the authors counts: a search can find other books). Often a publisher's
+ * blurb rather than a synopsis, so it's kept beside Open Library's, not instead of it. Cached.
+ */
+async function googleDescription(isbn, title, authors) {
+	if (!googleKey || !title) return '';
+	const author = searchAuthors(authors)[0];
+	const key = isbn ? `google:${isbn}` : `google:${loose(title, true)}|${loose(author ?? '')}`;
+	if (key in detailsCache) return detailsCache[key] || '';
+	const fields = 'items(volumeInfo(title,authors,description))';
+	try {
+		let text = '';
+		if (isbn) text = (await googleVolumes(`isbn:${isbn}`, fields)).map((v) => v.volumeInfo?.description).find(Boolean) ?? '';
+		if (!text && author) {
+			const want = loose(title, true);
+			const surnames = authors.map((a) => loose(a).split(' ').at(-1)).filter(Boolean);
+			const t = title.split(':')[0].trim().replace(/^(the|an?)\s+/i, '');
+			const found = (await googleVolumes(`intitle:"${t}" inauthor:${author.split(/\s+/).at(-1)}`, fields)).find(
+				(v) =>
+					v.volumeInfo?.description &&
+					(v.volumeInfo.title ?? '').split(':').some((part) => loose(part, true) === want) &&
+					(v.volumeInfo.authors ?? []).some((n) => surnames.includes(loose(n).split(' ').at(-1)))
+			);
+			text = found?.volumeInfo.description ?? '';
+		}
+		detailsCache[key] = text.trim() || 0;
+		return text.trim();
+	} catch (e) {
+		if (/refused earlier/.test(e.message)) googleSkipped++;
+		else console.warn(`  Google description for “${title}” failed (${e.message}); will try again next run`);
+		return '';
+	}
+}
+
+/**
+ * A description as a section of the body. Most are Markdown or plain text, but either source can
+ * give HTML (<p>, <br>, <i>), made Markdown like reviews. Kept from upsetting the file's own
+ * sections: lines lose their indentation (four spaces would make a code block), a heading in it is
+ * put below the section's, and a line of dashes (Open Library's separator) gets a blank line
+ * before it, so it's a rule rather than turning the line above into a heading.
+ */
+function descriptionText(text) {
+	const lines = (/<\/?(p|br|i|b|em|strong|a)\b[^>]*>/i.test(text) ? reviewText(text) : text)
+		.replace(/\r\n?/g, '\n')
+		.split('\n')
+		.map((l) => l.trim())
+		.map((l) => (/^#{1,6}\s/.test(l) ? `###${l.replace(/^#+/, '')}` : l))
+		.flatMap((l) => (/^\s*([-=_*])(\s*\1){2,}\s*$/.test(l) ? ['', '---'] : [l]));
+	// No runs of blank lines, and none at either end.
+	const kept = lines.filter((l, i) => l || (i > 0 && lines[i - 1]));
+	while (kept.length && !kept[0]) kept.shift();
+	while (kept.length && !kept.at(-1)) kept.pop();
+	return kept.join('\n');
+}
+
 // ---- One book ----
 
 const FIELDS = [
@@ -446,6 +599,19 @@ async function bookFile(row) {
 			: await googleCover(isIsbn ? isbn : null, row.Title, list(row.Authors));
 		if (url) fm.push(['cover', url]);
 	}
+	const descriptions = [];
+	if (details) {
+		// Both descriptions, when both have one: Open Library's is usually a synopsis, Google's often
+		// a blurb, and between them most books get one.
+		const ol = await openLibraryDetails(isIsbn ? isbn : null, row.Title, list(row.Authors));
+		const google = await googleDescription(isIsbn ? isbn : null, row.Title, list(row.Authors));
+		if (ol?.description) descriptions.push(['Open Library Description', descriptionText(ol.description)]);
+		if (google) descriptions.push(['Google Description', descriptionText(google)]);
+		for (const [k, v, max] of [['subjects', ol?.subjects, 30], ['subject_people', ol?.people, 15], ['subject_places', ol?.places, 15]]) {
+			const kept = cleanSubjects(v, max);
+			if (kept.length) fm.push([k, kept]);
+		}
+	}
 	fm.push(['source', 'StoryGraph export']);
 
 	const lines = ['---'];
@@ -457,6 +623,8 @@ async function bookFile(row) {
 	const review = reviewText(row.Review ?? '');
 	if (review) lines.push('## Review', '', review, '');
 	if (row['Content Warning Description']) lines.push('## Content warnings', '', reviewText(row['Content Warning Description']), '');
+	// After your own words: they're what the card's excerpt shows.
+	for (const [heading, text] of descriptions) if (text) lines.push(`## ${heading}`, '', text, '');
 	return {
 		key: isbn,
 		folder: folderFor(row),
@@ -475,6 +643,7 @@ async function bookFile(row) {
 
 await mkdir(outDir, { recursive: true });
 coverCache = JSON.parse(await readFile(coverCachePath, 'utf8').catch(() => '{}'));
+detailsCache = JSON.parse(await readFile(detailsCachePath, 'utf8').catch(() => '{}'));
 {
 	const text = await readFile(manualPath, 'utf8').catch(() => '{}');
 	let entries;
@@ -558,7 +727,7 @@ const books = [];
 // Cover lookups are paced, so this can take a while: say how far along it is, every 20 books
 // (but not more than every few seconds, so books with cached covers don't flood the output).
 console.log(
-	`Preparing ${rows.length} books${covers ? ` (looking up covers on Open Library${googleKey ? ' and Google Books' : ''} as needed)` : ''}…`
+	`Preparing ${rows.length} books${covers || details ? ` (looking up ${[covers && 'covers', details && 'descriptions and subjects'].filter(Boolean).join(' and ')} on Open Library${googleKey ? ' and Google Books' : ''} as needed)` : ''}…`
 );
 let lastReport = Date.now();
 for (const row of rows) {
@@ -567,7 +736,9 @@ for (const row of rows) {
 	if ((n % 20 === 0 && Date.now() - lastReport > 5000) || n === rows.length) {
 		lastReport = Date.now();
 		const google = googleKey ? `, ${googleLookups} Google Books` : '';
-		console.log(`  ${n}/${rows.length} books${covers ? `, ${lookups} Open Library lookups${google}` : ''}`);
+		console.log(`  ${n}/${rows.length} books${covers || details ? `, ${lookups} Open Library lookups${google}` : ''}`);
+		// Kept as it goes: a long first run stopped part-way doesn't have to look them all up again.
+		if (details) await writeFile(detailsCachePath, JSON.stringify(detailsCache, null, '\t') + '\n');
 	}
 }
 
@@ -678,11 +849,14 @@ await pruneEmpty(outDir);
 
 await writeFile(writtenPath, JSON.stringify(written, null, '\t') + '\n');
 if (covers) await writeFile(coverCachePath, JSON.stringify(coverCache, null, '\t') + '\n');
+if (details) await writeFile(detailsCachePath, JSON.stringify(detailsCache, null, '\t') + '\n');
 const gone = files.filter((f) => !claimed.has(f));
 console.log(
 	`${rows.length} books: ${counts.new} new, ${counts.edition} new editions, ${counts.moved} moved, ${counts.updated} updated, ${counts.unchanged} unchanged, ${counts.edited} edited by hand` +
 		(covers ? `; ${books.filter((b) => !b.hasCover).length} without a cover` : '')
 );
+if (googleSkipped)
+	console.log(`Google Books refused (its daily quota): ${googleSkipped} books' Google descriptions are left for a later run.`);
 for (const u of unsure) console.log(`unsure  ${u} (written as a new book; delete whichever you don't want)`);
 if (gone.length) {
 	console.log(`${gone.length} book file${gone.length === 1 ? ' isn’t' : 's aren’t'} in this export (left as they are)${gone.length > 20 ? '.' : ':'}`);

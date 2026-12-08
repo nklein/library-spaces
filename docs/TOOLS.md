@@ -46,7 +46,7 @@ cover for).
 
 ```sh
 npm run tool:storygraph <StoryGraphExport.csv>   # into data/managed/books/storygraph
-node tools/storygraph.mjs <out-dir> <StoryGraphExport.csv> [--limit N] [--no-covers]
+node tools/storygraph.mjs <out-dir> <StoryGraphExport.csv> [--limit N] [--no-covers] [--no-details]
 ```
 
 - **One file per book:** front matter with the title, authors, ISBN, status, dates, rating, tags,
@@ -57,6 +57,8 @@ node tools/storygraph.mjs <out-dir> <StoryGraphExport.csv> [--limit N] [--no-cov
 - **Covers** are looked up on Open Library (and on Google Books, with `GOOGLE_BOOKS_KEY` set) or
   chosen by hand. `--no-covers` skips the lookups. The run ends by saying how many books still
   have no cover.
+- **Descriptions and subjects** come from Open Library (and a second description from Google
+  Books), so the library knows what each book is about. `--no-details` skips them.
 - **Run it again after a new export:** books are found again, moved if their folder changed (they
   keep their places on spaces), and rewritten only if they changed. Nothing is deleted; files of
   books no longer in the export are reported.
