@@ -84,7 +84,7 @@ and so do Open Library's own mistakes. Guessed tags still need your ✓.
 What every lookup found is kept in `.details.json`, with the headings as Open Library has them,
 so changing the tidying needs no lookups. The first run over a large export makes about two Open
 Library requests a book, at most one a second: around 40 minutes for 1,200 books. `--no-details`
-skips all this. Files edited by hand don't get them, as with any other change.
+makes no new lookups: books keep what earlier runs found, and new ones get none. Files edited by hand don't get them, as with any other change.
 
 ### Covers chosen by hand
 

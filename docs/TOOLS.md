@@ -58,10 +58,11 @@ folder in the repository).
 - **Folders by status and month:** `read/<year>/<month>` by the most recent reading,
   `to-read/<year>/<month>` by date added, and so on.
 - **Covers** are looked up on Open Library (and on Google Books, with `GOOGLE_BOOKS_KEY` set) or
-  chosen by hand. `--no-covers` skips the lookups. The run ends by saying how many books still
+  chosen by hand. `--no-covers` makes no new lookups (books keep the covers found before). The run ends by saying how many books still
   have no cover.
 - **Descriptions and subjects** come from Open Library (and a second description from Google
-  Books), so the library knows what each book is about. `--no-details` skips them.
+  Books), so the library knows what each book is about. `--no-details` makes no new
+  lookups (books keep what was found before).
 - **Run it again after a new export:** books are found again, moved if their folder changed (they
   keep their places on spaces), and rewritten only if they changed. Nothing is deleted; files of
   books no longer in the export are reported.

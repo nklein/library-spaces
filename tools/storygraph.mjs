@@ -39,14 +39,14 @@
  * title and author finds one. The cover is linked by ID, which unlike lookups by ISBN isn't
  * rate-limited. `?default=false` makes a missing cover fail, so the card shows the excerpt
  * instead. Failing all that, with GOOGLE_BOOKS_KEY set (in the environment or the repository's
- * .env), Google Books has a last try, by ISBN and then title and author. --no-covers skips the
- * lookups. Covers chosen by hand go in <out-dir>/.covers-manual.json (see manualCover).
+ * .env), Google Books has a last try, by ISBN and then title and author. --no-covers makes no new
+ * lookups but still uses what earlier runs found (cached), so files keep their covers. Covers chosen by hand go in <out-dir>/.covers-manual.json (see manualCover).
  *
  * Descriptions and subjects (see "Descriptions and subjects" below) come from Open Library's
  * record of the book's work, and a second description from Google Books (with GOOGLE_BOOKS_KEY),
  * so the library has something to index about what each book is; cached in <out-dir>/.details.json.
  * Subjects go in the front matter; descriptions in the body, which keeps their paragraphs and lists.
- * --no-details skips them.
+ * --no-details makes no new lookups, using only what earlier runs found, as --no-covers does.
  *
  * No dependencies: Node 20+ (for fetch).
  */
@@ -199,6 +199,7 @@ const firstCover = (record) => (record?.covers ?? []).find((c) => c > 0) ?? null
 async function coverId(isbn) {
 	const cached = coverCache[isbn];
 	if (typeof cached === 'number') return cached || null;
+	if (!covers) return null; // --no-covers: only what earlier runs found
 	let id = null;
 	try {
 		const edition = await openLibrary(`/isbn/${isbn}`);
@@ -242,6 +243,7 @@ async function searchCover(title, authors, author = authors[0]) {
 	const key = `search:${loose(title, true)}|${loose(author)}`;
 	const cached = coverCache[key];
 	if (typeof cached === 'number') return cached || null;
+	if (!covers) return null;
 	const want = loose(title, true);
 	const surnames = authors.map((a) => loose(a).split(' ').at(-1)).filter(Boolean);
 	let id = null;
@@ -337,6 +339,7 @@ async function googleCover(isbn, title, authors) {
 	const key = isbn ? `google:${isbn}` : `google:${loose(title, true)}|${loose(first ?? '')}`;
 	let url = coverCache[key];
 	if (typeof url !== 'string' && url !== 0) {
+		if (!covers) return null;
 		try {
 			// An ISBN names the book: its volume needs no matching.
 			url = isbn ? ((await googleVolumes(`isbn:${isbn}`)).map(googleImage).find(Boolean) ?? null) : null;
@@ -353,6 +356,7 @@ async function googleCover(isbn, title, authors) {
 		const k = `google:${loose(title, true)}|${loose(author)}`;
 		let found = coverCache[k];
 		if (typeof found !== 'string' && found !== 0) {
+			if (!covers) return null;
 			try {
 				found = await googleTitleSearch(title, authors, author);
 			} catch (e) {
@@ -445,6 +449,7 @@ async function openLibraryDetails(isbn, title, authors) {
 	const author = searchAuthors(authors)[0];
 	const key = isbn ? `ol:${isbn}` : `ol:${loose(title ?? '', true)}|${loose(author ?? '')}`;
 	if (key in detailsCache) return detailsCache[key] || null;
+	if (!details) return null; // --no-details: only what earlier runs found
 	let work = null;
 	try {
 		if (isbn) work = (await openLibrary(`/isbn/${isbn}`))?.works?.[0]?.key ?? null;
@@ -490,6 +495,7 @@ async function googleDescription(isbn, title, authors) {
 	const author = searchAuthors(authors)[0];
 	const key = isbn ? `google:${isbn}` : `google:${loose(title, true)}|${loose(author ?? '')}`;
 	if (key in detailsCache) return detailsCache[key] || '';
+	if (!details) return '';
 	const fields = 'items(volumeInfo(title,authors,description))';
 	try {
 		let text = '';
@@ -596,7 +602,7 @@ async function bookFile(row) {
 	}
 	const chosen = manualCover(isbn, row.Title, list(row.Authors));
 	if (chosen) fm.push(['cover', chosen]);
-	else if (covers) {
+	else {
 		// By ISBN first; then, with no ISBN or no cover for it, by title and author.
 		// Then Google Books, if Open Library has none.
 		const id = (isIsbn && (await coverId(isbn))) || (await searchCovers(row.Title, list(row.Authors)));
@@ -606,7 +612,7 @@ async function bookFile(row) {
 		if (url) fm.push(['cover', url]);
 	}
 	const descriptions = [];
-	if (details) {
+	{
 		// Both descriptions, when both have one: Open Library's is usually a synopsis, Google's often
 		// a blurb, and between them most books get one.
 		const ol = await openLibraryDetails(isIsbn ? isbn : null, row.Title, list(row.Authors));
