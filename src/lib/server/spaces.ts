@@ -2,7 +2,7 @@ import { db, getItem, getMeta, itemTags, setItemTags, setMeta } from './db';
 import type { LibraryView, Place } from '#lib/browse.ts';
 import { folderOf } from '#lib/browse.ts';
 import { locateFileSync } from './paths';
-import { createSpace as createSpaceFile, duplicateSpace as duplicateSpaceFile, renameSpace } from './spacefiles';
+import { createSpace as createSpaceFile, renameSpace } from './spacefiles';
 import {
 	ARROW_STYLES,
 	type Space,
@@ -183,21 +183,21 @@ function cleanName(name: unknown): string {
 	return n;
 }
 
-/** "Home copy", or "Home copy 2" etc. if that name is taken. */
-function copyName(name: string): string {
-	const taken = new Set(listSpaces().map((s) => s.name));
-	const base = `${name} copy`;
-	for (let n = 1; ; n++) {
-		const candidate = n === 1 ? base : `${base} ${n}`;
-		if (!taken.has(candidate)) return candidate;
-	}
-}
-
-/** A copy of a space: same cards in the same places, arrows, tags and view; its file beside the original's. */
-export function duplicateSpace(id: number): number {
-	const src = getSpace(id);
-	if (!src) throw new Error('No such space.');
-	return duplicateSpaceFile(id, copyName(src.name));
+/**
+ * A new space in data/managed/spaces, opening at `view`, with `cards` in their places and the
+ * arrows among them: "New space" on a space, taking its selection along. Returns its id.
+ */
+function newSpace(name: string, view: { scale: number; center_x: number; center_y: number }, cards: SpaceCard[], arrows: PastedArrow[]): number {
+	if (!view || !finite(view.scale) || view.scale <= 0 || !finite(view.center_x) || !finite(view.center_y))
+		throw new Error('Bad view.');
+	// Checked before the space's file is written, so a bad request leaves nothing behind.
+	if (!Array.isArray(cards) || !Array.isArray(arrows)) throw new Error('Bad cards.');
+	for (const c of cards)
+		if (!Number.isInteger(c.item_id) || !finite(c.x) || !finite(c.y) || !Number.isInteger(c.z)) throw new Error('Bad card.');
+	const id = createSpace(name, 'spaces').id;
+	db.prepare(`UPDATE spaces SET scale = ?, center_x = ?, center_y = ? WHERE id = ?`).run(view.scale, view.center_x, view.center_y, id);
+	paste(id, cards, arrows);
+	return id;
 }
 
 const finite = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n);
@@ -333,8 +333,8 @@ export function applySpaceOp(
 			setItemTags(space.item_id, tags, false);
 			return { undo };
 		}
-		case 'duplicate':
-			return { id: duplicateSpace(spaceId) };
+		case 'newSpace':
+			return { id: newSpace(cleanName(op.name), op.view, op.cards, op.arrows) };
 		case 'paste':
 			return { arrow_ids: paste(spaceId, op.cards, op.arrows) };
 		case 'visited':

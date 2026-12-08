@@ -1174,12 +1174,20 @@
 		sendUndoable((last) => ({ op: 'tags', tags, after: last }));
 	}
 	const ownTags = $derived(info.tags.filter((t) => !info.fileTags.some((f) => f.toLowerCase() === t.toLowerCase())));
-	/** Copy this space (saving the current view first, so the copy opens the same way) and go to it. */
-	async function duplicate() {
-		unsavedView = null;
-		clearTimeout(viewTimer);
-		await send({ op: 'view', scale: view.scale, center_x: view.cx, center_y: view.cy });
-		const { id } = await send({ op: 'duplicate' });
+	/**
+	 * A new space named `name`, with the selected cards in the same places and the arrows between
+	 * them, opening at this view so they're where they were on screen; then go to it.
+	 */
+	async function newSpace(name: string) {
+		await saveView();
+		const clip = clipOfSelection();
+		const { id } = await send({
+			op: 'newSpace',
+			name,
+			view: { scale: view.scale, center_x: view.cx, center_y: view.cy },
+			cards: (clip?.cards ?? []).map(({ item_id, x, y }) => ({ item_id, x, y, z: positions[item_id].z })),
+			arrows: clip?.arrows ?? []
+		});
 		if (id !== undefined) await goto(`/?space=${id}`); // the server answers with its slug's address
 	}
 	const summary = $derived(
@@ -2001,7 +2009,8 @@
 				summary={summary}
 				onrename={rename}
 				ontags={setTags}
-				onduplicate={duplicate}
+				onnew={newSpace}
+				selectedCount={placed.filter((id) => selected.has(id)).length}
 				onswitch={() => {
 					detailsOpen = false;
 					pickerOpen = true;
@@ -2012,7 +2021,7 @@
 		<button
 			class="status"
 			aria-expanded={detailsOpen}
-			title="Rename, tag, duplicate or switch spaces"
+			title="Rename, tag, make a new space or switch spaces"
 			onclick={() => (detailsOpen = !detailsOpen)}
 		>
 			<!-- While moving between spaces, the line rolls up from one space's name to the next and

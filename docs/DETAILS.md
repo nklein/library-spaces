@@ -142,8 +142,10 @@ from one into the next.
   the space's item page, with its file's editor, tags, spaces, and "Remove from library" (which
   hides the space, restorably, like any item; so does deleting its file).
 - **Where new spaces' files go:** in the folder they're made in ("+ Add here → Space…"), beside
-  the item when made from an item page's Spaces row, beside the original for "Duplicate space",
-  and in `data/managed/spaces/` otherwise.
+  the item when made from an item page's Spaces row, and in `data/managed/spaces/` otherwise.
+- **New space…** in the details panel asks for a name and makes a new space with the selected
+  cards, in the same places and with the arrows between them, opening at the same view so they're
+  where they were on screen. With nothing selected, the new space is empty.
 
 ### Cards
 

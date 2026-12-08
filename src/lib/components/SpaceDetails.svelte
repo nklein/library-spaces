@@ -3,8 +3,8 @@
 	import TagInput from './TagInput.svelte';
 
 	/**
-	 * A space's details: rename it, tag it, read its description, duplicate it, or switch to another
-	 * space. Changes are reported through the callbacks as they happen (there is no Save button).
+	 * A space's details: rename it, tag it, read its description, make a new space (taking the
+	 * selection along), or switch to another space. Changes are reported through the callbacks as they happen (there is no Save button).
 	 */
 	let {
 		name,
@@ -17,7 +17,8 @@
 		summary,
 		onrename,
 		ontags,
-		onduplicate,
+		onnew,
+		selectedCount = 0,
 		onswitch,
 		onclose
 	}: {
@@ -38,7 +39,10 @@
 		summary: string;
 		onrename: (name: string) => void;
 		ontags: (tags: string[]) => void;
-		onduplicate: () => Promise<void>;
+		/** Make a new space with this name, with the selected cards, and go to it. */
+		onnew: (name: string) => Promise<void>;
+		/** Cards selected on this space: the new space gets them. */
+		selectedCount?: number;
 		/** Open the table of all spaces. */
 		onswitch: () => void;
 		onclose: () => void;
@@ -46,12 +50,18 @@
 
 	// Editable copy of the name; follows the saved name when it changes.
 	let draft = $derived(name);
-	let duplicating = $state(false);
+	/** "New space": its name being typed (null while not making one), and whether it's being made. */
+	let newName = $state<string | null>(null);
+	let making = $state(false);
 	let nameField: HTMLInputElement;
+	let newField = $state<HTMLInputElement>();
 
 	$effect(() => {
 		nameField.focus();
 		nameField.select();
+	});
+	$effect(() => {
+		if (newName !== null) newField?.focus();
 	});
 
 	function commitName() {
@@ -60,20 +70,27 @@
 		else draft = name;
 	}
 
-	async function duplicate() {
-		duplicating = true;
+	async function makeSpace(e: SubmitEvent) {
+		e.preventDefault();
+		const n = newName?.trim();
+		if (!n || making) return;
+		making = true;
 		try {
-			await onduplicate();
+			await onnew(n);
 		} finally {
-			duplicating = false;
+			making = false;
 		}
 	}
 
 	function onkeydown(e: KeyboardEvent) {
 		if (e.key === 'Escape') {
 			e.stopPropagation();
-			if (e.target === nameField) draft = name;
-			onclose();
+			// Escape in the new space's name stops making one; elsewhere it closes the details.
+			if (e.target === newField) newName = null;
+			else {
+				if (e.target === nameField) draft = name;
+				onclose();
+			}
 		}
 	}
 </script>
@@ -103,15 +120,33 @@
 	{/if}
 
 	<div class="summary muted small">{summary}</div>
-	<div class="foot">
-		<button class="secondary" onclick={() => goto(itemHref)} title="Its item page: edit its file (the description), tags, remove it from the library">
-			{editable ? 'Edit description…' : 'Its file…'}
-		</button>
-		<button class="secondary" onclick={duplicate} disabled={duplicating}>
-			{duplicating ? 'Duplicating…' : 'Duplicate space'}
-		</button>
-		<button class="secondary" onclick={onswitch}>Switch spaces</button>
-	</div>
+	{#if newName !== null}
+		<form class="new" onsubmit={makeSpace}>
+			<label class="field">
+				<span class="label">
+					New space{selectedCount ? `, with the ${selectedCount} selected card${selectedCount === 1 ? '' : 's'}` : ' (empty: nothing is selected)'}
+				</span>
+				<input bind:this={newField} bind:value={newName} maxlength="200" placeholder="Its name" required autocomplete="off" />
+			</label>
+			<div class="foot">
+				<button type="button" class="secondary" onclick={() => (newName = null)}>Cancel</button>
+				<button disabled={making || !newName.trim()}>{making ? 'Making…' : 'Make space'}</button>
+			</div>
+		</form>
+	{:else}
+		<div class="foot">
+			<button class="secondary" onclick={() => goto(itemHref)} title="Its item page: edit its file (the description), tags, remove it from the library">
+				{editable ? 'Edit description…' : 'Its file…'}
+			</button>
+			<button
+				class="secondary"
+				onclick={() => (newName = '')}
+				title={selectedCount ? `A new space with the ${selectedCount} selected card${selectedCount === 1 ? '' : 's'}` : 'A new, empty space'}
+				>New space…</button
+			>
+			<button class="secondary" onclick={onswitch}>Switch spaces</button>
+		</div>
+	{/if}
 </div>
 
 <style>
@@ -120,6 +155,7 @@
 	.label { font-size: 0.8rem; color: var(--muted); }
 	/* Half the buttons' corner radius, so it lines up with their rounded edges by eye. */
 	.summary { text-align: right; margin-bottom: -0.4rem; padding-right: 3px; }
+	.new { display: flex; flex-direction: column; gap: 0.6rem; }
 	.foot { display: flex; align-items: center; gap: 0.5rem; justify-content: space-between; flex-wrap: wrap; }
 	/* A long description scrolls inside the dialog. */
 	.description { max-height: 14rem; overflow-y: auto; line-height: 1.45; }

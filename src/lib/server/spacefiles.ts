@@ -1,7 +1,6 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
 import type { Item, Tree } from '#lib/types.ts';
-import { db, deleteItem, getItemByPath, itemTags, setItemTags } from './db';
+import { db, deleteItem, getItemByPath } from './db';
 import { frontText, parseFrontMatter, yamlScalar } from './frontmatter';
 import { locateFileSync, paths, within } from './paths';
 
@@ -92,26 +91,16 @@ function writeNewSpaceFile(folder: string, slug: string, text: string): string {
  * file) and an empty canvas. In data/managed even when `folder` is one from data/unmanaged: the
  * two are shown merged. Returns the space's id.
  */
-export function createSpace(name: string, folder: string, from?: { text: string; spaceId: number }): number {
+export function createSpace(name: string, folder: string): number {
 	return db.transaction(() => {
 		const slug = freeSlug(slugify(name));
-		const text = from ? setFrontField(setFrontField(from.text, 'title', name), 'space', slug) : newSpaceText(name, slug);
-		const rel = writeNewSpaceFile(folder, slug, text);
+		const rel = writeNewSpaceFile(folder, slug, newSpaceText(name, slug));
 		const itemId = Number(
 			db
 				.prepare(`INSERT INTO items (kind, title, file_path, tree, content, preview) VALUES ('space', ?, ?, 'managed', '', '')`)
 				.run(name, rel).lastInsertRowid
 		);
-		const view = from
-			? (db.prepare(`SELECT scale, center_x, center_y FROM spaces WHERE id = ?`).get(from.spaceId) as
-					| { scale: number; center_x: number; center_y: number }
-					| undefined)
-			: undefined;
-		return Number(
-			db
-				.prepare(`INSERT INTO spaces (item_id, slug, scale, center_x, center_y) VALUES (?, ?, ?, ?, ?)`)
-				.run(itemId, slug, view?.scale ?? 1, view?.center_x ?? 0, view?.center_y ?? 0).lastInsertRowid
-		);
+		return Number(db.prepare(`INSERT INTO spaces (item_id, slug) VALUES (?, ?)`).run(itemId, slug).lastInsertRowid);
 	})();
 }
 
@@ -126,30 +115,6 @@ export function spaceItem(spaceId: number): Item | undefined {
 function spaceText(item: Item): string | null {
 	const abs = locateFileSync(item);
 	return abs ? readFileSync(abs, 'utf8') : null;
-}
-
-/**
- * A copy of a space, its file beside the original's (in data/managed, at the same folder, if the
- * original's is in data/unmanaged), with the same front matter and description, the same cards,
- * arrows and view, and the tags added in the app. Returns the copy's id.
- */
-export function duplicateSpace(spaceId: number, name: string): number {
-	const item = spaceItem(spaceId);
-	if (!item) throw new Error('No such space.');
-	const text = spaceText(item) ?? newSpaceText(item.title, '');
-	return db.transaction(() => {
-		const copy = createSpace(name, dirname(item.file_path!) === '.' ? '' : dirname(item.file_path!), { text, spaceId });
-		const copyItem = spaceItem(copy)!;
-		setItemTags(copyItem.id, itemTags(item.id).filter((t) => !t.fromFile).map((t) => t.tag), false);
-		db.prepare(
-			`INSERT INTO space_cards (space_id, item_id, x, y, z) SELECT ?, item_id, x, y, z FROM space_cards WHERE space_id = ?`
-		).run(copy, spaceId);
-		db.prepare(
-			`INSERT INTO space_arrows (space_id, from_item, to_item, style, bend_x, bend_y)
-			 SELECT ?, from_item, to_item, style, bend_x, bend_y FROM space_arrows WHERE space_id = ?`
-		).run(copy, spaceId);
-		return copy;
-	})();
 }
 
 /** Rename a space: its title in its file and on its item. Its file keeps its name. */

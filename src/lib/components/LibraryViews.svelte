@@ -693,7 +693,7 @@
 	.danger-link { color: var(--danger, #b42318); }
 	.new-folder { display: flex; gap: 0.5rem; align-items: center; margin: -0.25rem 0 1rem; max-width: 32rem; }
 	.new-folder input:not([type='hidden']) { flex: 1; }
-	/* Styled as a secondary button (outlined, like Duplicate space) with a faint tint of the accent so it's
+	/* Styled as a secondary button (outlined, like the space details' buttons) with a faint tint of the accent so it's
 	   easy to spot, and its own arrow in the text colour. */
 	.add-menu {
 		width: auto; appearance: none; cursor: pointer; font-size: 0.85rem; font-weight: 600;

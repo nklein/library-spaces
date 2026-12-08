@@ -180,8 +180,17 @@ export type SpaceOp =
 	| { op: 'rename'; name: string }
 	/** `after`: the tab's last undo record, so a run of tag changes is undone together. */
 	| { op: 'tags'; tags: string[]; after?: string }
-	/** Copies the space (its file beside the original's, cards, arrows, tags, view); returns the copy's id. */
-	| { op: 'duplicate' }
+	/**
+	 * A new space (its file in data/managed/spaces), opening at `view`, with these cards and the
+	 * arrows between them (the selection on the space it's made from). Returns its id.
+	 */
+	| {
+			op: 'newSpace';
+			name: string;
+			view: { scale: number; center_x: number; center_y: number };
+			cards: SpaceCard[];
+			arrows: PastedArrow[];
+	  }
 	/** This space was opened (with the dial, which doesn't reload the page): remember it. */
 	| { op: 'visited' }
 	/**
