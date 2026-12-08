@@ -104,7 +104,7 @@ Every item can have tags, shown and edited on its item page (not on cards, to ke
 - **Filtering:** Grid, List, and By type filter by tags ("Filter by tag…", then "And tag…" to
   narrow). They list the subfolders that have matches (with how many) and then every match at and
   below the folder. The 📁 panel on a space does the same, and there ⌘A adds everything it shows
-  (say, everything with the chosen tags) to the space.
+  (say, everything with the chosen tags) to the space. The tag menu is alphabetical.
 
 ## Spaces
 

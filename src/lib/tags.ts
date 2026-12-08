@@ -18,7 +18,7 @@ export const hasAllTags = (have: string[], want: string[]) =>
 
 /**
  * Tags to offer for narrowing a filter: those on `items`, but not among `chosen`, with how many
- * of the items have each, most used first.
+ * of the items have each, alphabetically (a long list is easier to find a tag in that way).
  */
 export function tagOptions(items: { tags: string[] }[], chosen: string[]): { tag: string; count: number }[] {
 	const counts = new Map<string, { tag: string; count: number }>();
@@ -31,7 +31,5 @@ export function tagOptions(items: { tags: string[] }[], chosen: string[]): { tag
 			c.count++;
 			counts.set(k, c);
 		}
-	return [...counts.values()].sort(
-		(a, b) => b.count - a.count || a.tag.localeCompare(b.tag, undefined, { sensitivity: 'base' })
-	);
+	return [...counts.values()].sort((a, b) => a.tag.localeCompare(b.tag, undefined, { sensitivity: 'base' }));
 }
