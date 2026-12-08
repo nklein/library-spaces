@@ -4,6 +4,7 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import {
+		byTitle,
 		countKinds,
 		crumbsFor,
 		folderOf,
@@ -201,15 +202,19 @@
 		};
 	});
 	const byId = $derived(new Map(items.map((i) => [i.id, i])));
-	/** The guesses here: in this folder (or below it), of the type chosen, not on the space itself. */
-	const guesses = $derived(
-		guessed.flatMap((g) => {
+	/**
+	 * The guesses here: in this folder (or below it), of the type chosen, not on the space itself.
+	 * By title, like the items above them, rather than by how sure the guess is.
+	 */
+	const guesses = $derived.by(() => {
+		const tagOf = new Map<number, string>();
+		for (const g of guessed) {
 			const item = byId.get(g.id);
-			return item && item.id !== self && (!place.kind || item.kind === place.kind) && inside(folderOf(item), place.dir)
-				? [{ item, tag: g.tag }]
-				: [];
-		})
-	);
+			if (item && item.id !== self && (!place.kind || item.kind === place.kind) && inside(folderOf(item), place.dir))
+				tagOf.set(item.id, g.tag);
+		}
+		return byTitle(items.filter((i) => tagOf.has(i.id))).map((item) => ({ item, tag: tagOf.get(item.id)! }));
+	});
 	/**
 	 * Guesses answered here: they stay where they are until the view is next loaded (moving them
 	 * straight away made the page jump about), a taken one with its tag drawn solid, a turned-down
