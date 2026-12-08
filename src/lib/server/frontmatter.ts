@@ -130,6 +130,18 @@ export function coverPath(v: FrontValue | undefined): string | null {
 }
 
 /**
+ * Front matter as "key: value" lines, for the index: every field but the cover (an address, not
+ * words anyone searches for). A .link file's fields are indexed this way, beside its page text.
+ */
+export function frontFieldsText(fm: FrontMatter | null): string {
+	if (!fm) return '';
+	return Object.entries(fm.data)
+		.filter(([k, v]) => k !== 'cover' && frontText(v).trim())
+		.map(([k, v]) => `${k}: ${frontText(v)}`)
+		.join('\n');
+}
+
+/**
  * What a Markdown file's card shows when it has no cover: its front matter as "key: value" lines
  * (title and cover are shown otherwise; links are left for the item page), then the start of its
  * body.

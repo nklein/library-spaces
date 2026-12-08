@@ -3,8 +3,8 @@ import { dirname, join, relative, resolve, sep } from 'node:path';
 import type { Tree } from '#lib/types.ts';
 import { config } from './config';
 import { db, getMeta, setItemTags, setMeta } from './db';
-import { decodeText, detectKind, frontMatterFields, PREVIEW_CHARS, sha256, type Range } from './ingest';
-import { fetchUrl, linkFileName, linkFileText, pageIcon } from './links';
+import { decodeText, detectKind, FIELDS_ORD, frontMatterFields, PREVIEW_CHARS, sha256, type Range } from './ingest';
+import { fetchUrl, linkFileName, linkFileText, pageIcon, parseLinkFile } from './links';
 import { locateFileSync, paths, within } from './paths';
 import { freeSlug, slugify } from './spacefiles';
 
@@ -152,6 +152,35 @@ export function updateTextKinds() {
 		}
 	}
 	if (n) console.log(`[migrate] ${n} item${n === 1 ? '' : 's'} now shown as a different kind of text`);
+}
+
+/**
+ * A link's front matter is now indexed too, as a chunk of its own (see FIELDS_ORD in ingest.ts).
+ * Links indexed before that get the chunk, with no vector: the re-embedding at startup (see
+ * startReembedding in sync.ts) gives it one, so no page is fetched again.
+ */
+export function indexLinkFields() {
+	if (getMeta('link_fields_v1')) return;
+	const rows = db
+		.prepare(
+			`SELECT id, file_path, tree FROM items i WHERE kind = 'link' AND file_path IS NOT NULL AND removed_at IS NULL
+			 AND NOT EXISTS (SELECT 1 FROM chunks c WHERE c.item_id = i.id AND c.ord = ?)`
+		)
+		.all(FIELDS_ORD) as { id: number; file_path: string; tree: Tree | null }[];
+	const chunk = db.prepare(`INSERT INTO chunks (item_id, ord, text, start, end, page) VALUES (?, ?, ?, NULL, NULL, NULL)`);
+	const keywords = db.prepare(`INSERT INTO chunks_fts (rowid, text) VALUES (?, ?)`);
+	let n = 0;
+	db.transaction(() => {
+		for (const r of rows) {
+			const abs = locateFileSync(r);
+			const fields = abs ? parseLinkFile(readFileSync(abs, 'utf8'))?.fields.trim() : '';
+			if (!fields) continue;
+			keywords.run(chunk.run(r.id, FIELDS_ORD, fields).lastInsertRowid, fields);
+			n++;
+		}
+		setMeta('link_fields_v1', '1');
+	})();
+	if (n) console.log(`[migrate] front matter of ${n} link${n === 1 ? '' : 's'} added to the index (embedded shortly)`);
 }
 
 /**

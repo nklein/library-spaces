@@ -116,7 +116,18 @@ interface NewItem {
 	cover?: string | null;
 	/** Tags from the file (Markdown front matter): replace those it had, when given. */
 	fileTags?: string[];
+	/**
+	 * A link's front matter, indexed as a chunk of its own (see FIELDS_ORD): `content` is its page,
+	 * which cards show and which is kept to index again without fetching.
+	 */
+	fields?: string;
 }
+
+/**
+ * The chunk holding a link's front matter has this `ord`, before the page's chunks, so it can be
+ * found and replaced alone when only the front matter changes.
+ */
+export const FIELDS_ORD = -1;
 
 /** What's embedded for a chunk: EmbeddingGemma's document prompt format, harmless for other models. */
 export const documentPrompt = (title: string, text: string) => `title: ${title} | text: ${text.replace(/\f/g, '')}`;
@@ -129,13 +140,15 @@ export async function addItem(item: NewItem, replaceId?: number): Promise<number
 	checkEmbedModel();
 	const ranges = chunkRanges(item.content);
 	const texts = ranges.map((r) => item.content.slice(r.start, r.end));
+	const fields = item.fields?.trim() ?? '';
+	const all = fields ? [...texts, fields] : texts;
 	// An empty file has nothing to embed (and the vector table may not exist yet).
-	const vectors = texts.length ? await embed(texts.map((t) => documentPrompt(item.title, t))) : [];
+	const vectors = all.length ? await embed(all.map((t) => documentPrompt(item.title, t))) : [];
 	const pages = item.paged ? ranges.map((r) => pageAt(item.content, r.start)) : [];
 	if (vectors.length) ensureVectorTable(vectors[0].length);
 	const hasVectors = hasVectorTable();
 
-	const fields = [
+	const values = [
 		item.kind, item.title, item.source ?? null, item.mime ?? null, item.filePath ?? null,
 		item.filePath ? (item.tree ?? 'managed') : null, item.fromFile ? '' : item.content, item.sha256 ?? null,
 		(item.preview ?? item.content.slice(0, PREVIEW_CHARS)).replace(/\f/g, ''), item.cover ?? null
@@ -157,14 +170,14 @@ export async function addItem(item: NewItem, replaceId?: number): Promise<number
 				 sha256 = ?, preview = ?, cover = ?, indexed_at = datetime('now'), removed_at = NULL, unindexed = NULL,
 				 index_error = NULL, index_retry = NULL
 				 WHERE id = ?`
-			).run(...fields, replaceId);
+			).run(...values, replaceId);
 			itemId = replaceId;
 		} else {
 			itemId = Number(
 				db.prepare(
 					`INSERT INTO items (kind, title, source, mime, file_path, tree, content, sha256, preview, cover, tags, indexed_at)
 					 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))`
-				).run(...fields, item.tags ?? '').lastInsertRowid
+				).run(...values, item.tags ?? '').lastInsertRowid
 			);
 		}
 		if (item.fileTags) setItemTags(itemId, item.fileTags, true);
@@ -176,6 +189,11 @@ export async function addItem(item: NewItem, replaceId?: number): Promise<number
 			// vec0 requires an integer key; better-sqlite3 sends plain numbers as REAL, so use BigInt.
 			insertVec!.run(BigInt(chunkId), Buffer.from(new Float32Array(vectors[i]).buffer));
 		});
+		if (fields) {
+			const { lastInsertRowid: chunkId } = insertChunk.run(itemId, FIELDS_ORD, fields, null, null, null);
+			insertKeywords.run(chunkId, fields);
+			insertVec!.run(BigInt(chunkId), Buffer.from(new Float32Array(vectors[texts.length]).buffer));
+		}
 		return itemId;
 	});
 	return tx();
@@ -315,6 +333,8 @@ export interface LinkFields {
 	title?: string;
 	cover: string | null;
 	fileTags: string[];
+	/** Its front matter as "key: value" lines, for the index. */
+	fields: string;
 }
 
 /**
@@ -333,7 +353,9 @@ async function indexLinkFile(
 ): Promise<number> {
 	const link = parseLinkFile(decodeText(bytes));
 	if (!link) throw new UnsupportedFileError('A .link file holds front matter (if any), then an http(s) URL.');
-	const fields: LinkFields = { tree, rel, sha256: hash, title: link.title, cover: link.cover, fileTags: link.tags };
+	const fields: LinkFields = {
+		tree, rel, sha256: hash, title: link.title, cover: link.cover, fileTags: link.tags, fields: link.fields
+	};
 	const samePage = existing?.source === link.url;
 	if (existing && samePage && !refetch) {
 		// Back from being removed (its chunks went), or its last indexing failed: its text is still here.
@@ -346,7 +368,15 @@ async function indexLinkFile(
 				existing.id
 			);
 		if (!existing.index_error) {
+			// A new title is in every chunk's vector (see documentPrompt): index the kept page again.
+			const retitled = !!fields.title && fields.title !== existing.title;
+			if (retitled && !existing.unindexed && existing.content)
+				return addItem(
+					{ ...linkItem(link.url, existing.content, existing.mime, fields), paged: existing.mime === PDF_MIME },
+					existing.id
+				);
 			updateLinkFields(existing.id, fields, existing.title);
+			await setFieldsChunk(existing.id, fields.title || existing.title, fields.fields);
 			return existing.id;
 		}
 	}
@@ -358,7 +388,7 @@ async function indexLinkFile(
 
 const linkItem = (url: string, text: string, mime: string | null, f: LinkFields): NewItem => ({
 	kind: 'link', title: f.title || url, content: text || url, source: url, mime: mime ?? undefined,
-	filePath: f.rel, tree: f.tree, sha256: f.sha256, cover: f.cover, fileTags: f.fileTags
+	filePath: f.rel, tree: f.tree, sha256: f.sha256, cover: f.cover, fileTags: f.fileTags, fields: f.fields
 });
 
 /** The name at the end of a URL ("paper.pdf"), as a title for a link to a file. */
@@ -400,7 +430,38 @@ async function describeFetchedImage(bytes: Uint8Array, type: string): Promise<st
 	return describeImage(new Uint8Array(png));
 }
 
-/** Only the front matter changed (same URL): no fetching, no re-embedding. */
+/**
+ * Replace a link's front matter chunk (see FIELDS_ORD), if its text changed: the page's chunks
+ * stay as they are. Empty front matter leaves none.
+ */
+async function setFieldsChunk(id: number, title: string, text: string) {
+	const fields = text.trim();
+	const old = db.prepare(`SELECT id, text FROM chunks WHERE item_id = ? AND ord = ?`).all(id, FIELDS_ORD) as {
+		id: number;
+		text: string;
+	}[];
+	if (old.length === (fields ? 1 : 0) && (old[0]?.text ?? '') === fields) return;
+	const vector = fields ? (await embed([documentPrompt(title, fields)]))[0] : null;
+	if (vector) ensureVectorTable(vector.length);
+	const hasVectors = hasVectorTable();
+	db.transaction(() => {
+		for (const c of old) {
+			if (hasVectors) db.prepare(`DELETE FROM vec_chunks WHERE chunk_id = ?`).run(BigInt(c.id));
+			db.prepare(`DELETE FROM chunks WHERE id = ?`).run(c.id);
+		}
+		if (!fields) return;
+		const { lastInsertRowid: chunkId } = db
+			.prepare(`INSERT INTO chunks (item_id, ord, text, start, end, page) VALUES (?, ?, ?, NULL, NULL, NULL)`)
+			.run(id, FIELDS_ORD, fields);
+		db.prepare(`INSERT INTO chunks_fts (rowid, text) VALUES (?, ?)`).run(chunkId, fields);
+		db.prepare(`INSERT INTO vec_chunks (chunk_id, embedding) VALUES (?, ?)`).run(
+			BigInt(chunkId),
+			Buffer.from(new Float32Array(vector!).buffer)
+		);
+	})();
+}
+
+/** Only the front matter changed (same URL and title): no fetching; only its own chunk is embedded. */
 function updateLinkFields(id: number, f: LinkFields, oldTitle: string) {
 	db.prepare(
 		`UPDATE items SET kind = 'link', title = ?, cover = ?, sha256 = ?, file_path = ?, tree = ?, removed_at = NULL WHERE id = ?`
@@ -437,7 +498,8 @@ export async function indexFetchedLink(url: string, fetched: Fetched, f: LinkFie
 	return addItem(linkItem(url, page.text, type, { ...f, title: f.title || page.title }), replaceId);
 }
 
-function unindexedLink(url: string, why: string, f: LinkFields, replaceId?: number, mime: string | null = null): number {
+/** A link with no page to index: only its front matter is (so its title and tags still find it). */
+async function unindexedLink(url: string, why: string, f: LinkFields, replaceId?: number, mime: string | null = null): Promise<number> {
 	const fields = [f.title || url, url, mime, f.rel, f.tree, f.sha256, `Not indexed: ${why}`, f.cover, why];
 	const id = db.transaction(() => {
 		if (replaceId === undefined)
@@ -458,6 +520,7 @@ function unindexedLink(url: string, why: string, f: LinkFields, replaceId?: numb
 		return replaceId;
 	})();
 	setItemTags(id, f.fileTags, true);
+	await setFieldsChunk(id, f.title || url, f.fields);
 	return id;
 }
 

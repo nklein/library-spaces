@@ -25,6 +25,9 @@ and `src/lib/components/SpaceView.svelte` for the canvas.
   file's hash no longer matches, its excerpts are marked as possibly off.
 - **Text with no file of its own is stored:** fetched link pages, image descriptions, and PDF
   text (with form feeds marking pages, so each chunk records the page it starts on).
+- **A link's front matter** is a chunk of its own, with `ord` -1 (`FIELDS_ORD`), so it can be
+  replaced alone when only the front matter changes. A new title re-embeds every chunk (each
+  vector includes the title), from the page text kept in `items.content`.
 - **Spaces:** each `.space` file is an item (kind `space`); the `spaces` table ties it to its
   canvas by `item_id`, with its `slug` and its view (`scale`, `center_x`, `center_y`). Cards and
   arrows are in `space_cards` and `space_arrows`. A space's name is its item's title.
@@ -97,6 +100,8 @@ and `src/lib/components/SpaceView.svelte` for the canvas.
    - `markSvgsForReindex`: SVGs once indexed as text are indexed again, as images;
    - `updateTextKinds`: brings items' kinds up to date with the list of extensions;
    - `applyFrontMatter`: applies front matter to files indexed before it was read;
+   - `indexLinkFields`: adds front matter chunks to links indexed before they had them, with no
+     vectors: the re-embedding at startup embeds them;
    - `spacesAsItems`: gives spaces stored only in the database `.space` files, in
      `data/managed/spaces/`.
 3. `startSync`: starts the watchers, then queues removing newly excluded items, emptying the

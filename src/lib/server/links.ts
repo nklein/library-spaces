@@ -1,5 +1,5 @@
 import { cleanTags } from '#lib/tags.ts';
-import { coverPath, frontText, parseFrontMatter, yamlScalar } from './frontmatter';
+import { coverPath, frontFieldsText, frontText, parseFrontMatter, yamlScalar } from './frontmatter';
 
 /**
  * Links are `.link` files: front matter like a Markdown file's, then the URL.
@@ -21,6 +21,8 @@ export interface LinkFile {
 	title?: string;
 	cover: string | null;
 	tags: string[];
+	/** The front matter as "key: value" lines (no cover), indexed beside the page's text. */
+	fields: string;
 }
 
 /** What a .link file says, or null if it holds no http(s) URL after its front matter. */
@@ -36,7 +38,8 @@ export function parseLinkFile(text: string): LinkFile | null {
 		url,
 		title: frontText(fm?.data.title).trim() || undefined,
 		cover: coverPath(fm?.data.cover),
-		tags: cleanTags(Array.isArray(tags) ? tags : tags.split(','))
+		tags: cleanTags(Array.isArray(tags) ? tags : tags.split(',')),
+		fields: frontFieldsText(fm)
 	};
 }
 

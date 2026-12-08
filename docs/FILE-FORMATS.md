@@ -74,7 +74,11 @@ https://en.wikipedia.org/wiki/Kissing_number
 
 A link can be to a web page, a PDF, or an image. The library fetches it, indexes its text (or,
 for an image, a description), and keeps nothing else: no copy of the page, the PDF, or the image.
-Links to anything else (a video, say) are kept, but nothing is indexed.
+Links to anything else (a video, say) are kept, but only their front matter is indexed.
+
+The front matter is indexed too, all but the cover, so a link's title, tags, and other fields
+find it. Editing them doesn't fetch the page again: only the front matter is indexed again,
+or, for a new title, the page as it was fetched.
 
 ## Space files
 

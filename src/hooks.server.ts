@@ -5,6 +5,7 @@ import { startSync } from '#lib/server/sync.ts';
 import {
 	applyFrontMatter,
 	buildKeywordIndex,
+	indexLinkFields,
 	markSvgsForReindex,
 	migrateStorage,
 	spacesAsItems,
@@ -29,6 +30,7 @@ export const init: ServerInit = async () => {
 	markSvgsForReindex();
 	updateTextKinds();
 	applyFrontMatter();
+	indexLinkFields();
 	spacesAsItems();
 	startSync();
 };

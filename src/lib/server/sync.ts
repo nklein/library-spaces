@@ -9,7 +9,7 @@ import {
 	UnsupportedFileError
 } from './ingest';
 import { embed, ModelError } from './models';
-import { fetchUrl, htmlToText, linkFileName, linkFileText, pageIcon } from './links';
+import { fetchUrl, htmlToText, linkFileName, linkFileText, pageIcon, parseLinkFile } from './links';
 import { inTree, locateFile, paths, shownPath, TREES, within } from './paths';
 import { adoptMovedSpace, isSpaceFile, syncSpaceFile } from './spacefiles';
 import { excludesEntry, explain, onRulesChanged, rules, watchRules } from './rules';
@@ -967,7 +967,8 @@ export function saveLink(url: string, title: string | undefined, folder: string)
 		await writeFile(abs, text);
 		const st = await stat(abs);
 		const fields = {
-			tree: 'managed' as const, rel: at(name), sha256: sha256(new TextEncoder().encode(text)), title, cover, fileTags: []
+			tree: 'managed' as const, rel: at(name), sha256: sha256(new TextEncoder().encode(text)), title, cover, fileTags: [],
+			fields: parseLinkFile(text)?.fields ?? ''
 		};
 		try {
 			const itemId = await indexFetchedLink(url, fetched, fields);
