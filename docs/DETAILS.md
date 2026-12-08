@@ -42,6 +42,9 @@ The Library page (`/`) has Grid, List, and By type views, filterable by type.
   them out).
 - **The Folders switch** turns browsing by folder off, to show everything at and below the
   current folder, after the current folder's subfolders (still there to go further down).
+- **The top stays put:** the header (with the view buttons), the Folders switch, the type and tag
+  filters, and the breadcrumbs stay at the top of the window while the folders and items below
+  them scroll. In a space's 📁 panel, the same controls stay at the top of the panel.
 - **Order:** everything is listed by title, A–Z, with numbers by value, ignoring a leading "The",
   "A", or "An" ("The Complete Stories" goes under C).
 - **Missing files:** items whose files can't be found (deleted, or in a linked folder that was

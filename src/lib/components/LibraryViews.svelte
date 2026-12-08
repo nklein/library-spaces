@@ -301,6 +301,9 @@
 	{/if}
 {/snippet}
 
+<!-- This stays put while the folders and items below it scroll, so the filters and breadcrumbs (and,
+     on the library page, the header's views) are at hand at the end of a long list. -->
+<div class="pinned" class:pinned-top={!selecting}>
 <div class="toolbar">
 	<a
 		class="toggle"
@@ -425,6 +428,7 @@
 	{/if}
 	{#if error}<p class="error small">{error}</p>{/if}
 	{#if addError?.kind === 'upload'}<pre class="error small">{addError.text}</pre>{/if}
+</div>
 	{#if strayLinks.length && !selecting}
 		<div class="stray small" role="note">
 			<p>
@@ -609,6 +613,14 @@
 	}
 	.stray p { margin: 0 0 0.3rem; }
 	.stray ul { margin: 0; padding-left: 1.2rem; }
+	/* In a space's panel, at the top of the panel (which scrolls itself), reaching up over its
+	   padding so nothing scrolls by in the gap above. */
+	.pinned {
+		position: sticky; top: 0; z-index: 5; background: var(--bg);
+		margin-top: -1rem; padding-top: 1rem; border-bottom: 1px solid var(--border); margin-bottom: 1rem;
+	}
+	/* On the library page, under the header (which stays put too), reaching up to it. */
+	.pinned-top { top: var(--header-height, 0); margin-top: -1.5rem; padding-top: 1.5rem; }
 	.toolbar { display: flex; flex-wrap: wrap; gap: 1rem; align-items: center; margin-bottom: 1.25rem; }
 	.toggle { display: inline-flex; align-items: center; gap: 0.45rem; color: var(--text); text-decoration: none; font-size: 0.9rem; }
 	.track { width: 2rem; height: 1.1rem; border-radius: 999px; background: var(--border); position: relative; transition: background 0.15s; }

@@ -41,6 +41,10 @@
 		{ id: 'kinds', label: 'By type' }
 	];
 
+	/** The header's height, for what stays put below it (the library views' controls). */
+	let headerHeight = $state(0);
+	$effect(() => document.documentElement.style.setProperty('--header-height', `${headerHeight}px`));
+
 	/** The view shown, if the page is the library's: Spaces, Grid, List, or By type. */
 	const shownView = $derived(page.url.pathname === '/' ? (page.data as { view?: string }).view : undefined);
 	/** A space's 📁 panel is open: the header's views switch the panel instead. */
@@ -69,7 +73,7 @@
 	<title>Library-Spaces</title>
 </svelte:head>
 
-<header>
+<header bind:offsetHeight={headerHeight}>
 	<a class="brand" href="/"><img src="/logo.svg" alt="" width="28" height="28" />Library-Spaces</a>
 	<nav>
 		{#each nav as n (n.href)}
