@@ -44,8 +44,11 @@ The Library page (`/`) has Grid, List, and By type views, filterable by type.
   current folder, after the current folder's subfolders (still there to go further down).
 - **Order:** everything is listed by title, A–Z, with numbers by value, ignoring a leading "The",
   "A", or "An" ("The Complete Stories" goes under C).
-- **Missing files:** items whose files can't be found (say, a linked folder was removed) are
-  hidden and not counted, but they stay on their spaces and come back when the files do.
+- **Missing files:** items whose files can't be found (deleted, or in a linked folder that was
+  removed) are hidden and not counted, but they stay on their spaces and come back when the files
+  do, or when a file with the same content turns up elsewhere (a move). The Controls page lists
+  them, a deleted folder as one entry, and **Forget** drops them for good, with their places on
+  spaces. Until then, search can still match a missing file's item (saying the file is missing).
 - **Your place carries over.** Grid, List, By type, and a space's 📁 panel all show the same
   folder, Folders switch, tag filter, and type filter, so switching between them, or going to a
   space and back, keeps your place. Each tab keeps its own. A new tab starts where you last were
@@ -184,7 +187,10 @@ time.
 spaces, its arrows, and its folder. Its file stays where it is. (It works by adding an exclude
 [index rule](#index-rules) for the file.)
 
-The Controls page lists removed items:
+Removing an item that's on spaces, or a folder with anything on spaces in it, asks first: its
+cards come off those spaces until it's restored.
+
+The Controls page lists removed items, each saying whether it's on any spaces:
 
 - **Restore** brings it back as it was. Deleting its index rule by hand restores it too.
 - **Delete** drops a removed item for good (with its places on spaces), along with its file and

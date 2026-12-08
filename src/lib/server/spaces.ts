@@ -83,6 +83,9 @@ export const lastLibraryPage = () => getMeta('last_library');
  * The last place in the library any tab used, with its view (JSON: see parsePlace in browse.ts):
  * where a new tab starts.
  */
+/** The items with a card on some space (a removed item keeps its cards, to come back to). */
+export const itemsOnSpaces = (): number[] => db.prepare(`SELECT DISTINCT item_id FROM space_cards`).pluck().all() as number[];
+
 export const lastPlace = () => getMeta('last_place') ?? null;
 export function rememberPlace(view: LibraryView, place: Place) {
 	setMeta('last_place', JSON.stringify({ view, place }));

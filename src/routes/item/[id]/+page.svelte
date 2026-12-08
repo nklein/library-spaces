@@ -168,7 +168,22 @@
 	 * After removing the item, go back to the page it was opened from (the browser puts the scroll
 	 * position back, so you land near where it was), rather than to a fixed page.
 	 */
-	const removed: SubmitFunction = () => async ({ result }) => {
+	const removed: SubmitFunction = ({ cancel }) => {
+		// Its cards come off its spaces (until it's restored), so a chance to think again.
+		const on = data.onSpaces.map((s) => `“${labelOf.get(s.id) ?? ''}”`);
+		if (
+			on.length &&
+			!confirm(
+				`“${item.title}” is on ${on.length === 1 ? 'the space' : 'the spaces'} ${on.join(', ')}. Remove it from the library? ` +
+					`Its cards come off ${on.length === 1 ? 'that space' : 'those spaces'} until it's restored (⌘Z, or Restore on the Controls page).`
+			)
+		) {
+			cancel();
+			return;
+		}
+		return removedResult;
+	};
+	const removedResult: ReturnType<SubmitFunction> = async ({ result }) => {
 		if (result.type !== 'success' || !result.data?.removed) return applyAction(result);
 		// This page goes away with it, so ⌘Z on the page it leads to brings it back.
 		keepUndoForNext(String(result.data.undo), `Removed “${result.data.title}” from the library. ⌘Z to undo.`);

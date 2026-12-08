@@ -33,6 +33,7 @@
 		items,
 		dirs = [],
 		strayLinks = [],
+		onSpaces = [],
 		error,
 		onplace,
 		self,
@@ -50,6 +51,8 @@
 		dirs?: string[];
 		/** Page: symlinks in data/managed here, which belong in data/unmanaged. */
 		strayLinks?: string[];
+		/** Page: the items with a card on some space (to warn before removing a folder of them). */
+		onSpaces?: number[];
 		/** Page: a folder that couldn't be made or removed. */
 		error?: string;
 		/** Select: moving to another place (folder, Folders switch, filters). */
@@ -308,7 +311,15 @@
 						method="POST"
 						action={action('removeFolder')}
 						use:enhance={({ cancel }) => {
-							if (!confirm(`Remove "${folderName}" from the library?`)) {
+							// Anything in it (or the folder's own card) on a space comes off, until it's restored.
+							const on = new Set(onSpaces);
+							const carded = items.some(
+								(i) => on.has(i.id) && inside(i.kind === 'folder' ? folderPathOf(i) : folderOf(i), place.dir)
+							);
+							const warning = carded
+								? ' Some of what’s in it is on spaces: those cards come off until it’s restored (⌘Z, or Restore on the Controls page).'
+								: '';
+							if (!confirm(`Remove "${folderName}" from the library?${warning}`)) {
 								cancel();
 								return;
 							}

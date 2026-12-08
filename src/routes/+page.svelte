@@ -29,6 +29,7 @@
 		items={data.items}
 		dirs={data.dirs}
 		strayLinks={data.strayLinks}
+		onSpaces={data.onSpaces}
 		error={form?.folderError}
 	/>
 {/if}

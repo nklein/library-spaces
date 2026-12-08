@@ -5,6 +5,7 @@ import {
 	defaultSpace,
 	findSpace,
 	lastLibraryPage,
+	itemsOnSpaces,
 	lastPlace,
 	listSpaces,
 	rememberLibraryPage,
@@ -89,7 +90,7 @@ export const load: PageServerLoad = async ({ url }) => {
 		const parent = l.split('/').slice(0, -1).join('/');
 		return here.view === 'grid' ? parent === dir : inside(parent, dir);
 	});
-	return { view: here.view, place: here.place, items: shown, dirs: await diskFolders(), counts, strayLinks };
+	return { view: here.view, place: here.place, items: shown, dirs: await diskFolders(), counts, strayLinks, onSpaces: itemsOnSpaces() };
 };
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));

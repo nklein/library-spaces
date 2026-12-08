@@ -59,12 +59,17 @@
 
 	/** Forget and Delete can't be undone (places on spaces go with them), so ask first. */
 	const forgetForm =
-		(r: { title: string; owned: boolean }) =>
+		(r: { title: string; owned: boolean; onSpaces: boolean }) =>
 		({ cancel }: { cancel: () => void }) => {
-			if (!confirm(`${r.owned ? 'Delete' : 'Forget'} "${r.title}"?`)) cancel();
+			const spaces = r.onSpaces ? ' It’s on spaces: its cards and their arrows go too.' : '';
+			if (!confirm(`${r.owned ? 'Delete' : 'Forget'} "${r.title}"?${spaces}`)) cancel();
 			return async ({ update }: { update: (o?: { reset?: boolean }) => Promise<void> }) => update({ reset: false });
 		};
 </script>
+
+{#snippet onSpaces(on: boolean)}
+	{#if on}<span class="on-spaces">On spaces</span>{:else}Not on any space{/if}
+{/snippet}
 
 {#snippet lineLink(n: number)}
 	<button type="button" class="line-link" title="Show line {n} in the rules" onclick={() => showLine(n)}>line {n}</button>
@@ -246,7 +251,9 @@
 					<div class="what">
 						<strong>{#if r.id}<a href="/item/{r.id}/">{r.title}</a>{:else}{r.title}{/if}</strong>
 						<span class="muted small where">{r.where}</span>
-						<span class="muted small">Removed {r.date}{#if !r.kept}{' · '}comes back as a new item, not on any spaces{/if}</span>
+						<span class="muted small"
+							>Removed {r.date}{#if !r.kept}{' · '}comes back as a new item, not on any spaces{:else}{' · '}{@render onSpaces(r.onSpaces)}{/if}</span
+						>
 						{#if (form?.action === 'restore' || form?.action === 'forget') && form.key === r.key && 'error' in form}
 							<span class="error small">{form.error}</span>
 						{/if}
@@ -271,6 +278,42 @@
 	{/if}
 </section>
 
+<section class="removed" id="missing">
+	<h2>Missing files</h2>
+	{#if form?.action === 'forgetMissing' && 'forgotten' in form}
+		<p class="card result">Forgot {form.forgotten}.</p>
+	{/if}
+	{#if data.missing.length}
+		<p class="muted small">
+			Items whose files are gone from disk: deleted, or in a linked folder that isn't there now. They're
+			hidden but kept, so a file that comes back (or turns up moved) takes up its item again, with its
+			places on spaces. Forget drops them for good.
+		</p>
+		<ul class="removed-list">
+			{#each data.missing as m (m.key)}
+				<li class="card">
+					<div class="what">
+						<strong>{#if m.id}<a href="/item/{m.id}/">{m.title}</a>{:else}{m.title}{/if}</strong>
+						<span class="muted small where">{m.where}</span>
+						<span class="muted small">{@render onSpaces(m.onSpaces)}</span>
+						{#if form?.action === 'forgetMissing' && form.key === m.key && 'error' in form}
+							<span class="error small">{form.error}</span>
+						{/if}
+					</div>
+					<div class="actions">
+						<form method="POST" action="?/forgetMissing" use:enhance={forgetForm({ title: m.title, owned: false, onSpaces: m.onSpaces })}>
+							<input type="hidden" name="key" value={m.key} />
+							<button class="secondary">Forget</button>
+						</form>
+					</div>
+				</li>
+			{/each}
+		</ul>
+	{:else}
+		<p class="muted small">Nothing. Items whose files are deleted from disk show up here.</p>
+	{/if}
+</section>
+
 <style>
 	.removed { margin-top: 2.5rem; }
 	.removed h2, h2 { font-size: 1.1rem; }
@@ -283,6 +326,7 @@
 	.status-failed { color: var(--danger); border-color: var(--danger); }
 	.status-ingested { color: var(--accent); border-color: var(--accent); }
 	.pending p { margin: 0 0 0.6rem; }
+	.on-spaces { color: var(--accent); font-weight: 600; }
 	.removed-list { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 0.6rem; }
 	.removed-list li { display: flex; gap: 1rem; align-items: center; justify-content: space-between; padding: 0.7rem 1rem; }
 	.actions { display: flex; gap: 0.5rem; flex-shrink: 0; }

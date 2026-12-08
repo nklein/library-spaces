@@ -1,4 +1,5 @@
 import { fail } from '@sveltejs/kit';
+import { existsSync } from 'node:fs';
 import { lstat, unlink } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { db, deleteItem, getItem, getItemByPath, listRemovedItems } from '#lib/server/db.ts';
@@ -14,9 +15,11 @@ import {
 	unexcludeExactPath
 } from '#lib/server/rules.ts';
 import { dropFolder, folderOwned, removedFolders, restoreFolder, restoreItem } from '#lib/server/folders.ts';
-import { locateFileSync, ownedFile, paths, shownPath, TREES, within } from '#lib/server/paths.ts';
-import type { Tree } from '#lib/types.ts';
+import { inTree, locateFileSync, ownedFile, paths, shownPath, TREES, within } from '#lib/server/paths.ts';
+import { folderOf } from '#lib/browse.ts';
+import type { Item, Tree } from '#lib/types.ts';
 import { dropThumbnails } from '#lib/server/thumbs.ts';
+import { itemsOnSpaces } from '#lib/server/spaces.ts';
 import type { Actions, PageServerLoad } from './$types';
 
 /** The tree a path is in (data/managed first), for removal rules from before items were kept. */
@@ -32,7 +35,7 @@ const itemAt = (path: string) => TREES.map((t) => getItemByPath(t, path)).find(B
  * What "Remove from library" took out: removed items (kept, so they come back to their places
  * on spaces), plus removal rules from before items were kept, which come back as new items.
  */
-async function removedList() {
+async function removedList(onSpaces: Set<number>) {
 	// A removed folder is one entry, standing for everything removed with it.
 	const folders = await Promise.all(
 		removedFolders().map(async (f) => ({
@@ -43,6 +46,7 @@ async function removedList() {
 			where: `Folder, ${f.items.filter((i) => i.kind !== 'folder').length} items`,
 			date: f.folder.removed_at?.slice(0, 10) ?? '',
 			kept: true,
+			onSpaces: [f.folder, ...f.items].some((i) => onSpaces.has(i.id)),
 			owned: await folderOwned(f.path, f.items)
 		}))
 	);
@@ -57,6 +61,7 @@ async function removedList() {
 			where: i.file_path ? shownPath(i.tree, i.file_path) : (i.source ?? ''),
 			date: i.removed_at?.slice(0, 10) ?? '',
 			kept: true,
+			onSpaces: onSpaces.has(i.id),
 			// Owned: the library holds all of it (a file in data/managed, or an old link with no
 			// file), so the button is Delete. A file in data/unmanaged gets Forget.
 			owned: !i.file_path || !!ownedFile(i)
@@ -74,11 +79,58 @@ async function removedList() {
 					where: shownPath(tree, r.path),
 					date: r.date,
 					kept: false,
+					onSpaces: false,
 					owned: tree !== 'unmanaged'
 				};
 			})
 	);
 	return [...folders, ...kept, ...older];
+}
+
+/**
+ * Items whose files are gone from disk (deleted, or in a linked folder that's no longer there).
+ * They're hidden, but kept, so a file that comes back (or turns up moved) takes up its item again,
+ * with its places on spaces. Grouped under the highest folder that's gone with them, so a deleted
+ * folder is one entry.
+ */
+function missingGroups(): { tree: Tree; dir: string | null; items: Item[] }[] {
+	const missing = (
+		db.prepare(`SELECT * FROM items WHERE file_path IS NOT NULL AND removed_at IS NULL ORDER BY tree, file_path`).all() as Item[]
+	).filter((i) => locateFileSync(i) === null);
+	const exists = new Map<string, boolean>();
+	const there = (tree: Tree, dir: string) => {
+		const key = `${tree}:${dir}`;
+		if (!exists.has(key)) exists.set(key, existsSync(inTree(tree, dir)));
+		return exists.get(key)!;
+	};
+	const groups = new Map<string, { tree: Tree; dir: string | null; items: Item[] }>();
+	for (const item of missing) {
+		const tree = item.tree ?? 'managed';
+		const parts = folderOf(item).split('/').filter(Boolean);
+		let dir: string | null = null;
+		for (let k = 1; k <= parts.length && dir === null; k++)
+			if (!there(tree, parts.slice(0, k).join('/'))) dir = parts.slice(0, k).join('/');
+		const key = dir === null ? `id:${item.id}` : `dir:${tree}:${dir}`;
+		if (!groups.has(key)) groups.set(key, { tree, dir, items: [] });
+		groups.get(key)!.items.push(item);
+	}
+	return [...groups.values()];
+}
+
+const missingKey = (g: { tree: Tree; dir: string | null; items: Item[] }) =>
+	g.dir === null ? `id:${g.items[0].id}` : `dir:${g.tree}:${g.dir}`;
+
+function missingList(onSpaces: Set<number>) {
+	return missingGroups().map((g) => ({
+		key: missingKey(g),
+		id: g.dir === null ? g.items[0].id : null,
+		title: g.dir === null ? g.items[0].title : `${g.dir}/`,
+		where:
+			g.dir === null
+				? shownPath(g.tree, g.items[0].file_path!)
+				: `Folder ${shownPath(g.tree, g.dir)}, ${g.items.length} item${g.items.length === 1 ? '' : 's'}`,
+		onSpaces: g.items.some((i) => onSpaces.has(i.id))
+	}));
 }
 
 /** Files waiting for the model server: how many, a few of them, and the latest reason. */
@@ -98,7 +150,10 @@ export const load: PageServerLoad = async () => ({
 	reembed: syncStatus().reembed,
 	rules: rulesStatus(),
 	reconcile: syncStatus().reconcile,
-	removed: await removedList()
+	...(await (async () => {
+		const onSpaces = new Set(itemsOnSpaces());
+		return { removed: await removedList(onSpaces), missing: missingList(onSpaces) };
+	})())
 });
 
 /** Items that these rules would remove from the index, with the rule responsible. */
@@ -210,6 +265,25 @@ export const actions: Actions = {
 			await dropThumbnails(item.id);
 		}
 		return { action: 'forget' as const, key, forgotten: item?.title ?? basename(path!), deleted };
+	},
+	/**
+	 * Drop the items of files that are gone from disk, for good: their index entries, tags, and
+	 * places on spaces. Only what's still missing: a file that came back meanwhile keeps its item.
+	 */
+	forgetMissing: async ({ request }) => {
+		const key = String((await request.formData()).get('key') ?? '');
+		const group = missingGroups().find((g) => missingKey(g) === key);
+		if (!group) return fail(400, { action: 'forgetMissing' as const, key, error: 'It isn’t missing any more.' });
+		for (const item of group.items) {
+			deleteItem(item.id);
+			await dropThumbnails(item.id);
+		}
+		const n = group.items.length;
+		return {
+			action: 'forgetMissing' as const,
+			key,
+			forgotten: group.dir === null ? group.items[0].title : `${group.dir}/ (${n} item${n === 1 ? '' : 's'})`
+		};
 	},
 	rescan: async () => {
 		void reconcileNow();
