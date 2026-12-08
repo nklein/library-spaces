@@ -411,10 +411,10 @@ const olText = (d) => (typeof d === 'string' ? d : (d?.value ?? '')).trim();
 /**
  * Subject headings worth keeping: Open Library's are catalogue headings, close to tags, but mixed
  * with machine-made entries (`award:hugo_award=2013`, `nyt:…=2020-09-27`, `series:Harry_Potter`,
- * "42.66 ethology", call numbers like "Qa36 .a36 1998", BISAC codes like "Soc001000")
- * and the same headings in other languages (Féminisme, Ficción juvenil), which are left out: more
- * than 3% of its letters outside English's is taken for another language. Duplicates
- * (by case) go, and only the first `max` are kept (Harry Potter has 124).
+ * "42.66 ethology", call numbers like "Qa36 .a36 1998", BISAC codes like "Soc001000"), which are
+ * left out. Headings in other languages stay: better to index some that aren't wanted than to
+ * miss some that are. Duplicates (by case) go, and only the first `max` are kept (Harry Potter
+ * has 124).
  */
 function cleanSubjects(list, max) {
 	const seen = new Set();
@@ -428,8 +428,6 @@ function cleanSubjects(list, max) {
 		if (/^[a-z]{1,3}\d+([.-]\d+)*(\.[a-z]\d+)?$/i.test(s.split(' ')[0]) && (s.match(/\d/g) ?? []).length >= 4) continue;
 		const letters = s.match(/\p{L}/gu) ?? [];
 		if (letters.length < 3) continue; // stray fragments ("l")
-		const foreign = letters.filter((c) => !/[a-z]/i.test(c)).length;
-		if (foreign > 0 && foreign / letters.length > 0.03) continue;
 		const key = s.toLowerCase();
 		if (seen.has(key)) continue;
 		seen.add(key);
@@ -442,17 +440,31 @@ function cleanSubjects(list, max) {
 /**
  * What Open Library's record of the book's work says: its description, subjects, and the people and
  * places it's about. Found through the ISBN's edition, or, with no ISBN (or none Open Library
- * knows), by searching for the title and an author, matched as for covers. Cached; a failure isn't,
- * so it's tried again next run.
+ * knows), by searching for the title and an author, matched as for covers. The edition's own
+ * description is kept too (`edition`): it's of the edition you have, in its language, where the
+ * work's is in whatever language its last editor wrote. Cached; a failure isn't, so it's tried
+ * again next run.
  */
 async function openLibraryDetails(isbn, title, authors) {
 	const author = searchAuthors(authors)[0];
 	const key = isbn ? `ol:${isbn}` : `ol:${loose(title ?? '', true)}|${loose(author ?? '')}`;
-	if (key in detailsCache) return detailsCache[key] || null;
+	const hit = detailsCache[key];
+	// Earlier runs kept only the work's description: the edition is looked up once more for its own.
+	const stale = isbn && hit && !('edition' in hit);
+	if (key in detailsCache && !(stale && details)) return hit || null;
 	if (!details) return null; // --no-details: only what earlier runs found
+	let edition = null;
 	let work = null;
 	try {
-		if (isbn) work = (await openLibrary(`/isbn/${isbn}`))?.works?.[0]?.key ?? null;
+		if (stale) {
+			edition = await openLibrary(`/isbn/${isbn}`);
+			detailsCache[key] = { ...hit, edition: olText(edition?.description) };
+			return detailsCache[key];
+		}
+		if (isbn) {
+			edition = await openLibrary(`/isbn/${isbn}`);
+			work = edition?.works?.[0]?.key ?? null;
+		}
 		if (!work && title && author) {
 			const want = loose(title, true);
 			const surnames = authors.map((a) => loose(a).split(' ').at(-1)).filter(Boolean);
@@ -470,12 +482,14 @@ async function openLibraryDetails(isbn, title, authors) {
 			work = doc?.key ?? null;
 		}
 		const record = work ? await openLibrary(work) : null;
+		const editionText = olText(edition?.description);
 		// Kept as Open Library has them (tidied when written), so changing the tidying needs no lookups.
-		const found = record && {
-			description: olText(record.description),
-			subjects: record.subjects ?? [],
-			people: record.subject_people ?? [],
-			places: record.subject_places ?? []
+		const found = (record || editionText) && {
+			description: olText(record?.description),
+			edition: editionText,
+			subjects: record?.subjects ?? [],
+			people: record?.subject_people ?? [],
+			places: record?.subject_places ?? []
 		};
 		detailsCache[key] = found || 0;
 		return found || null;
@@ -617,7 +631,9 @@ async function bookFile(row) {
 		// a blurb, and between them most books get one.
 		const ol = await openLibraryDetails(isIsbn ? isbn : null, row.Title, list(row.Authors));
 		const google = await googleDescription(isIsbn ? isbn : null, row.Title, list(row.Authors));
-		if (ol?.description) descriptions.push(['Open Library Description', descriptionText(ol.description)]);
+		// The edition's own description if it has one, else the work's.
+		const olDescription = ol?.edition || ol?.description;
+		if (olDescription) descriptions.push(['Open Library Description', descriptionText(olDescription)]);
 		if (google) descriptions.push(['Google Description', descriptionText(google)]);
 		for (const [k, v, max] of [['subjects', ol?.subjects, 30], ['subject_people', ol?.people, 15], ['subject_places', ol?.places, 15]]) {
 			const kept = cleanSubjects(v, max);

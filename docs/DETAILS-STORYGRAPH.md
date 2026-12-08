@@ -51,8 +51,11 @@ StoryGraph's export says little about what a book is: a title, authors, and your
 wrote one. So the importer adds what Open Library and Google Books know, for the library to
 index and show (search finds books by them, and guessed tags get much more to go on):
 
-- **Open Library Description**, a section of the body: its description of the book's work (all
-  its editions), usually a synopsis.
+- **Open Library Description**, a section of the body: its description of your edition if it
+  has one, else of the book's work (all its editions), usually a synopsis. A work's description
+  is in whatever language its editor wrote it in, so now and then it's in another language.
+  Nothing is left out for its language: better to index some text that isn't wanted than to miss
+  some that is.
 - **Google Description**, another section: Google Books' description, often a publisher's blurb.
   Both are kept when both have one: between them most books get one. They come after your review
   and content warnings, so a card's excerpt still shows your own words first. They're in the body
@@ -76,14 +79,13 @@ How they're found:
 
 Open Library's headings are tidied before they're written. Machine-made entries go
 (`award:hugo_award=2013`, `nyt:…`, `series:Harry_Potter`, classification and call numbers, BISAC
-codes like `Soc001000`), and so do
-headings with more than a few letters outside English's, which are mostly the same heading in
-another language (Féminisme). Translations without accents get through (Histoire, Feminismus),
-and so do Open Library's own mistakes. Guessed tags still need your ✓.
+codes like `Soc001000`), along with duplicates. Headings in other languages stay (Féminisme,
+Feminismus), and so do Open Library's own mistakes. Guessed tags still need your ✓.
 
 What every lookup found is kept in `.details.json`, with the headings as Open Library has them,
 so changing the tidying needs no lookups. The first run over a large export makes about two Open
-Library requests a book, at most one a second: around 40 minutes for 1,200 books. `--no-details`
+Library requests a book, at most one a second: around 40 minutes for 1,200 books. (Runs before
+editions' descriptions were kept look each ISBN's edition up once more: about 20 minutes.) `--no-details`
 makes no new lookups: books keep what earlier runs found, and new ones get none. Files edited by hand don't get them, as with any other change.
 
 ### Covers chosen by hand
