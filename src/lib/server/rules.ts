@@ -35,11 +35,9 @@ export const DEFAULT_RULES = `# What gets indexed from data/managed and data/unm
 #
 # Later lines win; anything no line matches is included. An excluded folder is skipped
 # entirely, so nothing inside it can be included again (like .gitignore).
-# The app's own data folder is never indexed, even through a symlink.
+# The app's own data folder is never indexed, even through a symlink, and neither are
+# hidden files and folders (.git/, .env, .DS_Store, ...): no rule can include them.
 # Lines starting with # are comments.
-
-# Hidden files and folders: .git/, .env, .DS_Store, .svelte-kit/, ...
-exclude regex (^|/)\\.[^/]+/?$
 
 # LaTeX build leftovers: main.aux, main.log, main.synctex.gz, ...
 exclude regex \\.(aux|log|out|toc|lof|lot|fls|fdb_latexmk|synctex(\\.gz)?|bbl|blg|bcf|run\\.xml|nav|snm|vrb|dvi|xdv)$
@@ -53,7 +51,6 @@ exclude regex (~|\\.bak)/?$
 # Examples:
 # exclude regex ^library-app/build/$
 # exclude regex \\.(lock|log)$
-# include name .gitignore
 `;
 
 export function parseRules(text: string): { rules: Rule[]; errors: RuleError[] } {
@@ -82,9 +79,27 @@ export function parseRules(text: string): { rules: Rule[]; errors: RuleError[] }
 	return { rules, errors };
 }
 
-/** The last rule matching `path` (folders end with "/"), or undefined if none does. */
+/**
+ * Hidden files and folders (names starting with ".") are always left out, whatever the rules say:
+ * they're where secrets live (.env, .git/, .ssh/), and an include rule written for something else
+ * mustn't make them browsable. Not a line in the file, so it has no line number (0).
+ */
+export const HIDDEN_RULE: Rule = {
+	line: 0,
+	text: 'Hidden files and folders (names starting with ".") are always left out.',
+	action: 'exclude',
+	type: 'regex',
+	pattern: '(^|/)\\.[^/]+/?$',
+	regex: /(^|\/)\.[^/]+\/?$/
+};
+
+/**
+ * The rule deciding `path` (folders end with "/"): the hidden-files rule for a hidden name, else
+ * the last rule matching it, or undefined if none does.
+ */
 export function matchRule(rules: Rule[], path: string): Rule | undefined {
 	const name = path.replace(/\/$/, '').split('/').pop() ?? '';
+	if (name.startsWith('.') && name !== '.' && name !== '..') return HIDDEN_RULE;
 	for (let i = rules.length - 1; i >= 0; i--) {
 		const r = rules[i];
 		if (r.type === 'name' ? r.pattern === name : r.regex!.test(path)) return r;

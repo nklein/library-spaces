@@ -47,9 +47,10 @@ Only add Markdown you trust, as you would only put trusted pages on your own web
 The server can read and serve any file it can reach, with its own permissions:
 
 - **`data/unmanaged`** holds symlinks to folders anywhere. Every file under them that the index
-  rules let in is indexed and shown to anyone who can reach the library. The index rules
-  ([DETAILS.md](DETAILS.md#index-rules)) leave out hidden files (`.env`, `.git/`, and the like)
-  by default, but check what a linked folder holds before linking it.
+  rules let in is indexed and shown to anyone who can reach the library. Hidden files and folders
+  (`.env`, `.git/`, `.ssh/`, and the like) are always left out, whatever the
+  [index rules](DETAILS.md#index-rules) say, but check what a linked folder holds before linking
+  it: secrets in ordinary files (`config.php`, say) aren't.
 - **`data/managed`** is written to and deleted from by the app: uploads, notes, links, edits on
   item pages, and Delete on the Controls page.
 - Run it as a user who can read only what you mean it to. In Docker, it can reach only its own

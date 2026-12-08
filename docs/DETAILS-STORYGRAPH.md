@@ -11,7 +11,7 @@ followed from one export to the next.
 ## The importer's own files
 
 The tools keep a few files of their own in the output folder (`data/managed/books/storygraph`
-through npm). They're hidden from the library, as the index rules leave out hidden files.
+through npm). They're hidden from the library, which always leaves out hidden files.
 
 | File | Kept by | What it holds |
 | --- | --- | --- |

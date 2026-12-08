@@ -186,8 +186,9 @@
 		<code>{form.test.path}</code> would be
 		<strong>{form.test.included ? 'included' : 'excluded'}</strong>
 		{#if form.test.line}by {@render lineLink(form.test.line)}{#if form.test.matched && form.test.matched !== form.test.path},
-				which matched the folder <code>{form.test.matched}</code>{/if}:{:else}(no rule matches).{/if}
-		{#if form.test.rule}
+				which matched the folder <code>{form.test.matched}</code>{/if}:{:else if form.test.rule}{#if form.test.matched && form.test.matched !== form.test.path}
+				(the folder <code>{form.test.matched}</code> is hidden){/if}: {form.test.rule}{:else}(no rule matches).{/if}
+		{#if form.test.rule && form.test.line}
 			<input class="quoted" readonly value={form.test.rule} aria-label="Line {form.test.line} of the rules" />
 		{/if}
 	</p>
@@ -199,7 +200,7 @@
 			<p>Saving would remove <strong>{form.removals.length}</strong> item{form.removals.length === 1 ? '' : 's'} from the index:</p>
 			<ul class="paths">
 				{#each form.removals.slice(0, 100) as r (r.id)}
-					<li><a href="/item/{r.id}/">{r.path}</a> <span class="muted">{#if r.line}{@render lineLink(r.line)}: <code>{r.rule}</code>{/if}</span></li>
+					<li><a href="/item/{r.id}/">{r.path}</a> <span class="muted">{#if r.line}{@render lineLink(r.line)}: <code>{r.rule}</code>{:else if r.rule}{r.rule}{/if}</span></li>
 				{/each}
 			</ul>
 			{#if form.removals.length > 100}<p class="muted">…and {form.removals.length - 100} more.</p>{/if}

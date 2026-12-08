@@ -208,9 +208,10 @@ Index rules decide what gets indexed. Edit them on the Controls page or edit
 - **`regex`** is a JavaScript regular expression tested against the path (the same in either
   tree); folder paths end with `/` (`exclude regex ^library-app/build/$`).
 - **Later lines win**; unmatched paths are included. Excluded folders are never looked inside.
-- **The defaults** leave out hidden files and folders (`.git/`, `.env`, and the like),
-  `node_modules`, backups (`~` and `.bak`), and LaTeX build leftovers. The app's own data folder
-  is never indexed.
+- **Hidden files and folders** (names starting with `.`: `.git/`, `.env`, and the like) are
+  always left out, whatever the rules say, so secrets aren't browsable. No rule can include them.
+  Neither is the app's own data folder ever indexed.
+- **The defaults** leave out `node_modules`, backups (`~` and `.bak`), and LaTeX build leftovers.
 - **When the rules change**, newly excluded items are taken out of the index, and newly included
   files are indexed (see [STARTUP-AND-MONITORING.md](STARTUP-AND-MONITORING.md#when-files-change)).
 
