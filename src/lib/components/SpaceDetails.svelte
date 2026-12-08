@@ -19,6 +19,7 @@
 		ontags,
 		onnew,
 		selectedCount = 0,
+		selectedTagCount = 0,
 		onswitch,
 		onclose
 	}: {
@@ -43,6 +44,8 @@
 		onnew: (name: string) => Promise<void>;
 		/** Cards selected on this space: the new space gets them. */
 		selectedCount?: number;
+		/** Tags selected on this space: the new space gets them too. */
+		selectedTagCount?: number;
 		/** Open the table of all spaces. */
 		onswitch: () => void;
 		onclose: () => void;
@@ -55,6 +58,13 @@
 	let making = $state(false);
 	let nameField: HTMLInputElement;
 	let newField = $state<HTMLInputElement>();
+	const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+	/** What a new space would take along: "the 3 selected cards and 1 tag". */
+	const taking = $derived(
+		[selectedCount && plural(selectedCount, 'card'), selectedTagCount && plural(selectedTagCount, 'tag')]
+			.filter(Boolean)
+			.join(' and ')
+	);
 
 	$effect(() => {
 		nameField.focus();
@@ -124,7 +134,7 @@
 		<form class="new" onsubmit={makeSpace}>
 			<label class="field">
 				<span class="label">
-					New space{selectedCount ? `, with the ${selectedCount} selected card${selectedCount === 1 ? '' : 's'}` : ' (empty: nothing is selected)'}
+					New space{taking ? `, with the selected ${taking}` : ' (empty: nothing is selected)'}
 				</span>
 				<input bind:this={newField} bind:value={newName} maxlength="200" placeholder="Its name" required autocomplete="off" />
 			</label>
@@ -141,7 +151,7 @@
 			<button
 				class="secondary"
 				onclick={() => (newName = '')}
-				title={selectedCount ? `A new space with the ${selectedCount} selected card${selectedCount === 1 ? '' : 's'}` : 'A new, empty space'}
+				title={taking ? `A new space with the selected ${taking}` : 'A new, empty space'}
 				>New space…</button
 			>
 			<button class="secondary" onclick={onswitch}>Switch spaces</button>

@@ -580,8 +580,9 @@
 
 	// --- Copy and paste ------------------------------------------------------------------------------
 	//
-	// ⌘C (or ⌘X) copies the selected cards, with their layout and the arrows between them; ⌘V on
-	// any space puts them near the middle of the view. The copy event carries them in a type of our
+	// ⌘C (or ⌘X) copies the selected cards, with their layout and the arrows between them, and the
+	// selected tags; ⌘V on any space puts the cards near the middle of the view and adds the tags.
+	// (⌘X takes off only the cards, as Delete does: tags come off in the details panel.) The copy event carries them in a type of our
 	// own (plus their titles and links as text, for pasting elsewhere). Safari sends no paste event
 	// outside text fields, so the copy is also kept in localStorage, used when ⌘V brings none.
 
@@ -592,27 +593,35 @@
 		space?: number;
 		cards: { item_id: number; x: number; y: number; h: number }[];
 		arrows: PastedArrow[];
+		/** The selected tags, as the space has them. */
+		tags?: string[];
 	}
 
-	/** The selected cards as a clip, or null with nothing selected. */
+	/** The selected tags, as the space has them (the selection keeps them in lower case). */
+	const selectedTagNames = () => info.tags.filter((t) => selectedTags.has(t.toLowerCase()));
+
+	/** The selected cards and tags as a clip, or null with nothing selected. */
 	function clipOfSelection(): Clip | null {
 		const ids = stacked.filter((id) => selected.has(id)); // bottom first, to keep their order
-		if (!ids.length) return null;
+		const tags = selectedTagNames();
+		if (!ids.length && !tags.length) return null;
 		const chosen = new Set(ids);
 		return {
 			space: current,
 			cards: ids.map((id) => ({ item_id: id, x: positions[id].x, y: positions[id].y, h: heights[id] ?? DEFAULT_HEIGHT })),
 			arrows: arrows
 				.filter((a) => a.id > 0 && chosen.has(a.from_item) && chosen.has(a.to_item))
-				.map(({ from_item, to_item, style, bend_x, bend_y }) => ({ from_item, to_item, style, bend_x, bend_y }))
+				.map(({ from_item, to_item, style, bend_x, bend_y }) => ({ from_item, to_item, style, bend_x, bend_y })),
+			tags
 		};
 	}
 
 	/** The clip as text: a line per card, with its link. */
 	const clipText = (clip: Clip) =>
-		clip.cards
-			.map((c) => `${itemById.get(c.item_id)?.title ?? 'Item'} ${location.origin}/item/${c.item_id}/`)
-			.join('\n');
+		[
+			...clip.cards.map((c) => `${itemById.get(c.item_id)?.title ?? 'Item'} ${location.origin}/item/${c.item_id}/`),
+			...(clip.tags?.length ? [`Tags: ${clip.tags.join(', ')}`] : [])
+		].join('\n');
 
 	/** Whether a key or clipboard event is for the canvas rather than a field, a dialog or the page's text. */
 	function forCanvas(e: Event) {
@@ -677,8 +686,19 @@
 	 * too). Arrows come along where both their cards are now here and aren't joined that way yet.
 	 */
 	async function pasteClip(clip: Clip) {
+		// Tags the space hasn't got yet become its tags (one undoable change, like typing them).
+		const have = new Set(info.tags.map((t) => t.toLowerCase()));
+		const newTags = (clip.tags ?? []).filter((t) => !have.has(t.toLowerCase()));
+		if (newTags.length) setTags([...ownTags, ...newTags]);
+		const pastedTags = () => (clip.tags ?? []).forEach((t) => selectedTags.add(t.toLowerCase()));
 		const cards = clip.cards.filter((c) => itemById.has(c.item_id));
-		if (!cards.length) return;
+		if (!cards.length) {
+			if (clip.tags?.length) {
+				select([], false);
+				pastedTags();
+			}
+			return;
+		}
 		const fresh = cards.filter((c) => !inSpace.has(c.item_id));
 		let made: SpaceCard[] = [];
 		if (fresh.length) {
@@ -743,6 +763,7 @@
 		const shown: SpaceArrow[] = newArrows.map((a) => ({ ...a, id: tempId-- }));
 		arrows.push(...shown);
 		select(cards.map((c) => c.item_id), false);
+		pastedTags();
 		if (!made.length && !shown.length) return;
 		const { arrow_ids } = await send({ op: 'paste', cards: made, arrows: newArrows });
 		// Give the arrows their saved ids, and drop any the server didn't add.
@@ -1176,7 +1197,8 @@
 	const ownTags = $derived(info.tags.filter((t) => !info.fileTags.some((f) => f.toLowerCase() === t.toLowerCase())));
 	/**
 	 * A new space named `name`, with the selected cards in the same places and the arrows between
-	 * them, opening at this view so they're where they were on screen; then go to it.
+	 * them, and the selected tags, opening at this view so the cards are where they were on screen;
+	 * then go to it.
 	 */
 	async function newSpace(name: string) {
 		await saveView();
@@ -1186,7 +1208,8 @@
 			name,
 			view: { scale: view.scale, center_x: view.cx, center_y: view.cy },
 			cards: (clip?.cards ?? []).map(({ item_id, x, y }) => ({ item_id, x, y, z: positions[item_id].z })),
-			arrows: clip?.arrows ?? []
+			arrows: clip?.arrows ?? [],
+			tags: clip?.tags ?? []
 		});
 		if (id !== undefined) await goto(`/?space=${id}`); // the server answers with its slug's address
 	}
@@ -2011,6 +2034,7 @@
 				ontags={setTags}
 				onnew={newSpace}
 				selectedCount={placed.filter((id) => selected.has(id)).length}
+				selectedTagCount={selectedTags.size}
 				onswitch={() => {
 					detailsOpen = false;
 					pickerOpen = true;

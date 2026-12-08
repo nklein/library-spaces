@@ -181,8 +181,8 @@ export type SpaceOp =
 	/** `after`: the tab's last undo record, so a run of tag changes is undone together. */
 	| { op: 'tags'; tags: string[]; after?: string }
 	/**
-	 * A new space (its file in data/managed/spaces), opening at `view`, with these cards and the
-	 * arrows between them (the selection on the space it's made from). Returns its id.
+	 * A new space (its file in data/managed/spaces), opening at `view`, with these cards, the arrows
+	 * between them, and these tags (the selection on the space it's made from). Returns its id.
 	 */
 	| {
 			op: 'newSpace';
@@ -190,6 +190,7 @@ export type SpaceOp =
 			view: { scale: number; center_x: number; center_y: number };
 			cards: SpaceCard[];
 			arrows: PastedArrow[];
+			tags: string[];
 	  }
 	/** This space was opened (with the dial, which doesn't reload the page): remember it. */
 	| { op: 'visited' }

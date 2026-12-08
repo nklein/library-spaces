@@ -184,10 +184,16 @@ function cleanName(name: unknown): string {
 }
 
 /**
- * A new space in data/managed/spaces, opening at `view`, with `cards` in their places and the
- * arrows among them: "New space" on a space, taking its selection along. Returns its id.
+ * A new space in data/managed/spaces, opening at `view`, with `cards` in their places, the arrows
+ * among them, and `tags`: "New space" on a space, taking its selection along. Returns its id.
  */
-function newSpace(name: string, view: { scale: number; center_x: number; center_y: number }, cards: SpaceCard[], arrows: PastedArrow[]): number {
+function newSpace(
+	name: string,
+	view: { scale: number; center_x: number; center_y: number },
+	cards: SpaceCard[],
+	arrows: PastedArrow[],
+	tags: string[]
+): number {
 	if (!view || !finite(view.scale) || view.scale <= 0 || !finite(view.center_x) || !finite(view.center_y))
 		throw new Error('Bad view.');
 	// Checked before the space's file is written, so a bad request leaves nothing behind.
@@ -197,6 +203,8 @@ function newSpace(name: string, view: { scale: number; center_x: number; center_
 	const id = createSpace(name, 'spaces').id;
 	db.prepare(`UPDATE spaces SET scale = ?, center_x = ?, center_y = ? WHERE id = ?`).run(view.scale, view.center_x, view.center_y, id);
 	paste(id, cards, arrows);
+	// As tags added in the app (its file has none yet).
+	if (tags.length) setItemTags(getSpace(id)!.item_id, tags, false);
 	return id;
 }
 
@@ -334,7 +342,7 @@ export function applySpaceOp(
 			return { undo };
 		}
 		case 'newSpace':
-			return { id: newSpace(cleanName(op.name), op.view, op.cards, op.arrows) };
+			return { id: newSpace(cleanName(op.name), op.view, op.cards, op.arrows, cleanTags(op.tags ?? [])) };
 		case 'paste':
 			return { arrow_ids: paste(spaceId, op.cards, op.arrows) };
 		case 'visited':

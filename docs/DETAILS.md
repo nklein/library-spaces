@@ -146,8 +146,9 @@ from one into the next.
 - **Where new spaces' files go:** in the folder they're made in ("+ Add here → Space…"), beside
   the item when made from an item page's Spaces row, and in `data/managed/spaces/` otherwise.
 - **New space…** in the details panel asks for a name and makes a new space with the selected
-  cards, in the same places and with the arrows between them, opening at the same view so they're
-  where they were on screen. With nothing selected, the new space is empty.
+  cards, in the same places and with the arrows between them, and the selected tags. It opens at
+  the same view, so the cards are where they were on screen. With nothing selected, the new space
+  is empty.
 
 ### Cards
 
@@ -164,8 +165,10 @@ from one into the next.
 
 ### Copy and paste between spaces
 
-⌘C copies the selected cards with their layout and the arrows between them (⌘X does too, then
-takes them off the space). ⌘V puts them back where they were and selects them.
+⌘C copies the selected cards with their layout and the arrows between them, and the selected
+tags (⌘X does too, then takes the cards off the space; tags come off in the details panel). ⌘V
+puts the cards back where they were and selects them, and adds the tags to the space if it hasn't
+got them; ⌘Z takes those tags back off.
 
 On another space, they keep those places if nothing's there and they're near that space's cards;
 otherwise they go near the middle of the view, clear of the cards there. On an empty space they
