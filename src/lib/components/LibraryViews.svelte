@@ -78,6 +78,7 @@
 	const action = (name: string) => `?${page.url.searchParams}&/${name}`;
 	/** Naming a new folder or space here (a small form under the breadcrumbs). */
 	let naming = $state<'folder' | 'space' | null>(null);
+	let namingForm = $state<HTMLFormElement>();
 	const folderName = $derived(place.dir.split('/').at(-1));
 
 	// ---- Adding here: uploads, notes and links go into this folder of data/managed ----
@@ -99,7 +100,18 @@
 		if (what === 'upload') fileInput?.click();
 		else if (what === 'note') openDialog(noteDialog);
 		else if (what === 'link') openDialog(linkDialog);
-		else if (what === 'folder' || what === 'space') naming = what;
+		else if (what === 'folder' || what === 'space') {
+			naming = what;
+			focusSoon(() => namingForm?.querySelector('input:not([type=hidden])'));
+		}
+	}
+
+	/**
+	 * Focus the field to type in once the menu has closed. Left to `autofocus`, some browsers
+	 * (Safari) hand focus back to the menu afterwards, so it's done again on the next frame.
+	 */
+	function focusSoon(field: () => HTMLElement | null | undefined) {
+		requestAnimationFrame(() => requestAnimationFrame(() => field()?.focus()));
 	}
 
 	/** Where an item's card goes: a space's item opens the space; anything else, its page. */
@@ -109,6 +121,7 @@
 	function openDialog(d: HTMLDialogElement | undefined) {
 		addError = null;
 		d?.showModal();
+		focusSoon(() => d?.querySelector('input:not([type=hidden])'));
 	}
 	/** Submit, then close the form's dialog (if any) and clear it; on a failure, keep both and say why. */
 	const submitAdd =
@@ -406,6 +419,7 @@
 	{#if naming && !selecting}
 		<!-- A new folder stays on this page; a new space opens (the action redirects to it). -->
 		<form
+			bind:this={namingForm}
 			class="new-folder"
 			method="POST"
 			action={action(naming === 'folder' ? 'newFolder' : 'space')}
