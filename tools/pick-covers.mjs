@@ -12,9 +12,13 @@
  * listed in <storygraph-dir>/.covers-manual.json, which the StoryGraph importer
  * (tools/storygraph.mjs) writes into the book's file on its next run.
  *
- * Books named after the folders (their files, relative to <storygraph-dir>) are gone through
- * instead, in that order, whether they have a cover or not: for replacing poor ones. A cover
- * chosen here comes before any the importer looked up.
+ * Books named after the folders are gone through instead, in that order, whether they have a
+ * cover or not: for replacing poor ones. A cover chosen here comes before any the importer looked
+ * up. A book can be named by its file's path in any of the usual forms: absolute, relative to the
+ * folder you're in (where you ran npm, for `npm run`), relative to <storygraph-dir>, as the library
+ * shows it (relative to the top of the tree: "books/storygraph/read/…"), or by its file's name
+ * alone, if only one book has it. Anything that isn't a book file in <storygraph-dir> is skipped,
+ * with a warning.
  *
  * Both folders have to be in the same tree (data/managed or data/unmanaged): the cover is given as
  * a path from the top of the tree ("/books/cover-art/a.jpg"), which keeps working when the
@@ -27,8 +31,8 @@
  */
 
 import { execFile } from 'node:child_process';
-import { readdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
-import { basename, join, relative, resolve, sep } from 'node:path';
+import { readdir, readFile, realpath, rename, stat, writeFile } from 'node:fs/promises';
+import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { createInterface } from 'node:readline';
 
 // ---- Arguments ----
@@ -41,8 +45,10 @@ const flag = (name) => {
 const browser = flag('--browser') ?? 'Brave Browser';
 const noOpen = !!flag('--no-open');
 const [bookDir, artDir] = args.slice(0, 2).map((a) => a && resolve(a));
-/** Books named on the command line (their files, relative to <storygraph-dir>): just these, covers or not. */
+/** Books named on the command line (see the top for the forms): just these, covers or not. */
 const named = args.slice(2);
+/** The folder the command was typed in: `npm run` runs scripts from the repository's. */
+const here = process.env.INIT_CWD || process.cwd();
 if (!bookDir || !artDir) {
 	console.error(
 		'Usage: node tools/pick-covers.mjs <storygraph-dir> <cover-art-dir> [book.md …] [--browser "Brave Browser"] [--no-open]'
@@ -106,12 +112,53 @@ async function walk(dir) {
 		}
 	}
 }
+/** Is `path` a file? */
+const isFile = (path) => stat(path).then((s) => s.isFile(), () => false);
+
+/** Every book file's path under <storygraph-dir>, for finding one by its name alone. */
+let allBooks = null;
+async function bookFiles(dir = bookDir, out = []) {
+	for (const e of await readdir(dir, { withFileTypes: true })) {
+		if (e.name.startsWith('.')) continue;
+		const path = join(dir, e.name);
+		if (e.isDirectory()) await bookFiles(path, out);
+		else if (e.name.endsWith('.md')) out.push(path);
+	}
+	return out;
+}
+
+/**
+ * The book file a command-line argument names, or why not. Tried in turn: as given (absolute, or
+ * relative to the folder the command was typed in), relative to <storygraph-dir>, relative to the
+ * top of the tree, then as a file name alone. The first that exists has to be a book file in
+ * <storygraph-dir> (symlinks followed on both sides).
+ */
+async function namedBook(arg) {
+	const tries = isAbsolute(arg) ? [arg] : [resolve(here, arg), resolve(bookDir, arg), resolve(top, arg)];
+	let path = null;
+	for (const t of tries) if (await isFile(t)) { path = t; break; }
+	if (!path && !arg.includes('/')) {
+		allBooks ??= await bookFiles();
+		const name = arg.endsWith('.md') ? arg : `${arg}.md`;
+		const found = allBooks.filter((p) => basename(p) === name);
+		if (found.length > 1) return { why: `more than one book is called that (${found.map((p) => relative(bookDir, p)).join(', ')})` };
+		path = found[0] ?? null;
+	}
+	if (!path) return { why: 'no such file' };
+	const [real, realDir] = await Promise.all([realpath(path), realpath(bookDir)]);
+	const rel = relative(realDir, real);
+	if (rel.startsWith('..') || isAbsolute(rel)) return { why: `not in ${bookDir}` };
+	if (!real.endsWith('.md') || rel.split(sep).some((p) => p.startsWith('.'))) return { why: 'not a book file' };
+	return { path };
+}
+
 if (named.length) {
 	// In the order given; a cover they have already (a poor one) is replaced by the one chosen.
-	for (const rel of named) {
-		const book = await bookAt(resolve(bookDir, rel)).catch(() => null);
+	for (const arg of named) {
+		const found = await namedBook(arg);
+		const book = found.path ? await bookAt(found.path).catch(() => null) : null;
 		if (book) books.push(book);
-		else console.warn(`No book at ${rel} (relative to ${bookDir}); skipped.`);
+		else console.warn(`${arg}: ${found.why ?? 'not a book file (no front matter)'}; skipped.`);
 	}
 } else {
 	await walk(bookDir);
@@ -153,7 +200,7 @@ async function put(path, data) {
 // Chosen already (this run's importer hasn't written them in yet): skipped, unless named.
 const todo = named.length ? books : books.filter((b) => !chosen.has(looseKey(keyOf(b))));
 if (!todo.length) {
-	console.log('Every book has a cover (or one chosen, waiting for the importer).');
+	console.log(named.length ? 'None of those is a book to go through.' : 'Every book has a cover (or one chosen, waiting for the importer).');
 	process.exit(0);
 }
 
