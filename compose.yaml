@@ -1,0 +1,64 @@
+# The library, with Ollama alongside it or a model service elsewhere.
+#
+#   docker compose --profile ollama up -d   # with Ollama in a container, models fetched on first start
+#   docker compose up -d                    # models elsewhere: set OLLAMA_HOST or CHAT_*/EMBED_* in .env
+#   docker compose run --rm --no-deps ollama-models   # fetch the models into the Ollama at OLLAMA_HOST
+#
+# Settings come from .env (see docs/ENVIRONMENT.md).
+
+services:
+  app:
+    build: .
+    image: library-spaces
+    ports:
+      - "${PORT:-3000}:3000"
+      # ssh (rsync, sftp, a shell) as user "library", only if AUTHORIZED_KEYS is set in .env
+      # (your public key; several: one per line, in double quotes).
+      - "${SSH_PORT:-2222}:2222"
+    init: true # reaps sshd's exited children
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      # The address you browse to; form posts from anywhere else are refused.
+      ORIGIN: ${ORIGIN:-http://localhost:3000}
+      OLLAMA_HOST: ${OLLAMA_HOST:-http://ollama:11434}
+      AUTHORIZED_KEYS: ${AUTHORIZED_KEYS:-}
+    volumes:
+      - data:/data
+    restart: unless-stopped
+
+  ollama:
+    profiles: [ollama]
+    image: ollama/ollama
+    volumes:
+      - ollama:/root/.ollama
+    restart: unless-stopped
+    # With an NVIDIA GPU (and the NVIDIA Container Toolkit), uncomment:
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: all
+    #           capabilities: [gpu]
+
+  # Fetches the models into Ollama (tools/fetch-models.mjs: EMBED_MODEL and CHAT_MODEL; models
+  # already there are left alone). Runs with the ollama profile; for an Ollama of your own
+  # (OLLAMA_HOST), run it by itself: docker compose run --rm --no-deps ollama-models
+  ollama-models:
+    profiles: [ollama]
+    build: .
+    image: library-spaces
+    depends_on: [ollama]
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      OLLAMA_HOST: ${OLLAMA_HOST:-http://ollama:11434}
+    command: ["node", "tools/fetch-models.mjs"]
+    restart: "no"
+
+volumes:
+  data:
+  ollama:
