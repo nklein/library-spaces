@@ -223,23 +223,21 @@ export function libraryView(
 	place: Place
 ): { folders: Folder[]; items: Item[]; tagOptions: { tag: string; count: number }[] } {
 	const { dir, flat, tags, kind } = place;
-	const all = kind ? items.filter((i) => i.kind === kind) : items;
-	// Everything at or below the folder, by title, without folder items.
-	const below = byTitle(all.filter((i) => i.kind !== 'folder' && inside(folderOf(i), dir)));
-	// Folders on disk show even when empty, but not when showing one type: only folders with it.
-	const { folders, items: here } = browse(all, dir, kind ? [] : dirs);
-	if (tags.length) {
-		// Filtering by tag looks below the folder too, as without Folders: matches are usually
-		// spread over subfolders. The subfolders still all show, so the folder looks the same,
-		// but each counts only its matches (0 for none).
-		const matching = below.filter((i) => hasAllTags(i.tags, tags));
-		const counts = new Map(browse(matching, dir).folders.map((f) => [f.name, f.count]));
-		return {
-			folders: folders.map((f) => ({ ...f, count: counts.get(f.name) ?? 0 })),
-			items: matching,
-			tagOptions: tagOptions(matching, tags)
-		};
-	}
-	// Without Folders, everything below is listed, and the folder's subfolders still lead on down.
-	return { folders, items: flat ? below : here, tagOptions: tagOptions(below, []) };
+	// Everything at or below the folder that the filters let through, by title, without folder items.
+	const matching = byTitle(
+		items.filter(
+			(i) => i.kind !== 'folder' && inside(folderOf(i), dir) && (!kind || i.kind === kind) && hasAllTags(i.tags, tags)
+		)
+	);
+	// The subfolders are the same whatever the filters, so the folder looks the same from one filter
+	// to the next, but each counts only its matches (0 for none).
+	const { folders } = browse(items, dir, dirs);
+	const { folders: hits, items: here } = browse(matching, dir);
+	const counts = new Map(hits.map((f) => [f.name, f.count]));
+	return {
+		folders: folders.map((f) => ({ ...f, count: counts.get(f.name) ?? 0 })),
+		// Without Folders, everything below is listed too; the subfolders still lead on down.
+		items: flat ? matching : here,
+		tagOptions: tagOptions(matching, tags)
+	};
 }

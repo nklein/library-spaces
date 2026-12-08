@@ -42,6 +42,9 @@ The Library page (`/`) has Grid, List, and By type views, filterable by type.
   them out).
 - **The Folders switch** turns browsing by folder off, to show everything at and below the
   current folder, after the current folder's subfolders (still there to go further down).
+- **Filtering** by type or tag keeps the folder's subfolders as they are unfiltered, each with
+  how many matches it has (0 for none). The Folders switch decides whether the matches below the
+  folder are listed too.
 - **The top stays put:** the header (with the view buttons), the Folders switch, the type and tag
   filters, and the breadcrumbs stay at the top of the window while the folders and items below
   them scroll. In a space's 📁 panel, the same controls stay at the top of the panel.
@@ -105,11 +108,12 @@ Every item can have tags, shown and edited on its item page (not on cards, to ke
 
 - **Tags from front matter** count too. They're outlined and only change in the file (see
   [FILE-FORMATS.md](FILE-FORMATS.md#front-matter)).
-- **Clicking a tag** opens the Grid of the item's folder, showing what has it, there and below.
+- **Clicking a tag** opens the Grid of the item's folder with Folders off, showing what has it,
+  there and below.
   The breadcrumbs widen it.
 - **Filtering:** Grid, List, and By type filter by tags ("Filter by tag…", then "And tag…" to
   narrow). They list the folder's subfolders as always, each with how many matches it has (0 for
-  none), and then every match at and below the folder. The 📁 panel on a space does the same, and there ⌘A adds everything it shows
+  none), and then the matches in the folder, or at and below it with Folders off. The 📁 panel on a space does the same, and there ⌘A adds everything it shows
   (say, everything with the chosen tags) to the space. The tag menu is alphabetical.
 - **Guessed tags:** an item's page offers tags it probably should have ("Maybe", in dashed
   outlines), going by the items most like it in meaning: ✓ adds one (⌘Z takes it off again), ✕

@@ -179,6 +179,7 @@
 	function tagHref(tag: string) {
 		const p = new URLSearchParams({ view: 'grid' });
 		if (folderOf(item)) p.set('dir', folderOf(item));
+		p.set('flat', '1');
 		p.set('tag', tag);
 		return `/?${p}`;
 	}

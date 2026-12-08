@@ -166,7 +166,7 @@
 	}
 
 	/** Items are shown with the subfolder they're in when what's below the folder is shown too. */
-	const below = $derived(place.flat || place.tags.length > 0);
+	const below = $derived(place.flat);
 
 	const crumbs = $derived(crumbsFor(place.dir));
 	const subfolderOf = (item: Item) => relativeFolder(item, place.dir);
@@ -217,14 +217,16 @@
 	});
 	const byId = $derived(new Map(items.map((i) => [i.id, i])));
 	/**
-	 * The guesses here: in this folder (or below it), of the type chosen, not on the space itself.
+	 * The guesses here: in this folder (and below it, without Folders), of the type chosen, not on
+	 * the space itself.
 	 * By title, like the items above them, rather than by how sure the guess is.
 	 */
 	const guesses = $derived.by(() => {
 		const tagOf = new Map<number, string>();
 		for (const g of guessed) {
 			const item = byId.get(g.id);
-			if (item && item.id !== self && (!place.kind || item.kind === place.kind) && inside(folderOf(item), place.dir))
+			if (item && item.id !== self && (!place.kind || item.kind === place.kind) &&
+				(place.flat ? inside(folderOf(item), place.dir) : folderOf(item) === place.dir))
 				tagOf.set(item.id, g.tag);
 		}
 		return byTitle(items.filter((i) => tagOf.has(i.id))).map((item) => ({ item, tag: tagOf.get(item.id)! }));
