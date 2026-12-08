@@ -220,7 +220,8 @@
 		if (result.type !== 'success' || !result.data?.removed) return applyAction(result);
 		// This page goes away with it, so ⌘Z on the page it leads to brings it back.
 		keepUndoForNext(String(result.data.undo), `Removed “${result.data.title}” from the library. ⌘Z to undo.`);
-		if (cameFromApp) history.back();
+		// A removed space's page is gone too: to another space, rather than back to it.
+		if (cameFromApp && !result.data.space) history.back();
 		else await goto(String(result.data.to));
 	};
 </script>

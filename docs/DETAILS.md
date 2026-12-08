@@ -140,7 +140,9 @@ from one into the next.
 - **The details panel** shows the description. Renaming there renames the space (not its file).
   Tags from the front matter are outlined and only change in the file. "Edit description…" opens
   the space's item page, with its file's editor, tags, spaces, and "Remove from library" (which
-  hides the space, restorably, like any item; so does deleting its file).
+  hides the space, restorably, like any item; so does deleting its file). Removing a space goes on
+  to another one: the one last viewed, or the first, or, if it was the last space, a new, empty
+  "Home". ⌘Z there brings it back.
 - **Where new spaces' files go:** in the folder they're made in ("+ Add here → Space…"), beside
   the item when made from an item page's Spaces row, and in `data/managed/spaces/` otherwise.
 - **New space…** in the details panel asks for a name and makes a new space with the selected

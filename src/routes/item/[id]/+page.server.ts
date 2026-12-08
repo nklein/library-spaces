@@ -2,7 +2,7 @@ import { error, fail, redirect } from '@sveltejs/kit';
 import { folderOf, folderPathOf } from '#lib/browse.ts';
 import { recordItemSpaces, recordItemTags, recordRemoveItem } from '#lib/server/undo.ts';
 import { allItemTags, getItem, itemTags, setItemTags, softRemoveItem } from '#lib/server/db.ts';
-import { itemSpaces, listSpaces, setItemSpaces, spaceLabels } from '#lib/server/spaces.ts';
+import { defaultSpace, itemSpaces, listSpaces, setItemSpaces, spaceLabels, spaceUrl } from '#lib/server/spaces.ts';
 import { cleanTags } from '#lib/tags.ts';
 import { readItemFile } from '#lib/server/ingest.ts';
 import { parseFrontMatter } from '#lib/server/frontmatter.ts';
@@ -185,12 +185,15 @@ export const actions: Actions = {
 			await excludeExactPath(item.file_path, `Removed from library ${new Date().toISOString().slice(0, 10)}`);
 		// The page goes back to where you came from (see +page.svelte), or if there's nowhere to go
 		// back to, to `to`: the Grid view of the item's folder. Either way, ⌘Z there brings it back.
+		// A space goes to another space instead (where you came from was likely the space itself,
+		// gone now): the one last viewed, or the first, or a new, empty Home if it was the last.
 		const dir = folderOf(item);
 		return {
 			removed: true,
 			undo: recordRemoveItem(item),
 			title: item.title,
-			to: `/?view=grid${dir ? `&dir=${encodeURIComponent(dir)}` : ''}`
+			to: item.kind === 'space' ? spaceUrl(defaultSpace().slug) : `/?view=grid${dir ? `&dir=${encodeURIComponent(dir)}` : ''}`,
+			space: item.kind === 'space'
 		};
 	}
 };
